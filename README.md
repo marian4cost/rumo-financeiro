@@ -67,3 +67,13 @@ O catálogo da B3 usa a [BRAPI](https://brapi.dev/docs/acoes/list). A chave de A
 | [test/](test/) | Testes de orçamento, aportes, persistência, navegação, consolidação e compatibilidade com registros antigos. |
 
 O painel patrimonial se inspira no [Investidor10](https://investidor10.com.br/amp/conteudo/gerenciador-de-carteira-de-investimentos-como-funciona-e-quais-recursos-oferece-121429/). O tema escuro e a navegação foram inspirados no app Gestão de gastos.
+
+## Backup, conciliação e câmbio na v1.2.0
+
+- Em **Perfil → Backup e importação**, exporte ou restaure um JSON completo, gere CSVs e importe negociações e proventos da B3. Revise os lançamentos e mapeie as corretoras antes de salvar.
+- No **Orçamento**, crie metas pessoais e defina o percentual da renda base. A simulação separa recursos para as metas após as reservas e estima o prazo de acordo com o caixa simulado. Atualize o valor já guardado conforme seus aportes reais.
+- Na ficha de renda fixa, informe indexador, taxa, vencimento e liquidez. Títulos com liquidez diária marcados como emergência entram no saldo correspondente. Registre manualmente em **Atualizar reservas** somente a parcela guardada fora da carteira.
+- No **Radar**, expanda **Por que esta sugestão?** e **Por que este ativo?** para ver os valores usados no cálculo. O checklist da ficha usa os critérios e a nota mínima definidos no Perfil. A calculadora de Bazin usa cinco anos completos de proventos por unidade informados no editor de preço-teto.
+- Para ativos do exterior, a ficha permite registrar a operação e a cotação em USD. Informe a taxa da operação ou consulte a PTAX de venda da data. A variação em USD aparece quando a cotação atual e o custo histórico na moeda estão disponíveis.
+
+Veja o [plano de migração SQLite](docs/migracao-v1.2.0.md) e a [bateria de QA](docs/qa-v1.2.0.md).

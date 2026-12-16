@@ -22,6 +22,8 @@ typedef Pick = ({
   Quote quote,
   double? margin,
   double score,
+  double recentDrop,
+  double targetGap,
   int units,
   int amount,
   bool buy,
@@ -31,6 +33,7 @@ typedef Pick = ({
 typedef Plan = ({
   int emergency,
   int opportunity,
+  int goals,
   int free,
   int unallocated,
   int opportunityUse,
@@ -50,6 +53,7 @@ Plan recommend({
   required List<num> targets,
   required List<int> holdings,
   required List<Quote> quotes,
+  int goalRequest = 0,
 }) {
   final cash = max(0, available);
   final emergency = min(
@@ -58,7 +62,8 @@ Plan recommend({
   );
   final opportunity = ((cash - emergency) * opportunityRate.clamp(0, 100) / 100)
       .floor();
-  final free = cash - emergency - opportunity;
+  final goals = goalRequest.clamp(0, cash - emergency - opportunity);
+  final free = cash - emergency - opportunity - goals;
   final projected = [...holdings];
   projected[0] += emergency + opportunity;
   final total = projected.reduce((a, b) => a + b) + free;
@@ -97,6 +102,10 @@ Plan recommend({
           quote: q,
           margin: margin,
           score: score,
+          recentDrop: drop,
+          targetGap: total == 0
+              ? 0.0
+              : max(0.0, targets[q.group] - projected[q.group] * 100 / total),
           units: 0,
           amount: 0,
           buy: buy,
@@ -118,6 +127,8 @@ Plan recommend({
       quote: q,
       margin: pick.margin,
       score: pick.score,
+      recentDrop: pick.recentDrop,
+      targetGap: pick.targetGap,
       units: units,
       amount: amount,
       buy: pick.buy,
@@ -140,6 +151,7 @@ Plan recommend({
   return (
     emergency: emergency,
     opportunity: opportunity,
+    goals: goals,
     free: free,
     unallocated: remaining,
     picks: picks,

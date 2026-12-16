@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -6,9 +10,17 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'asset_types.dart';
 import 'data.dart';
 import 'engine.dart';
+import 'local_store.dart';
+import 'backup_service.dart';
+import 'b3_import_parser.dart';
+import 'b3_reconciler.dart';
+import 'exchange.dart';
+import 'local_documents.dart';
+import 'recommendation_explainer.dart';
 import 'market.dart';
 
 part 'market_view.dart';
+part 'finance_tools.dart';
 
 const mint = Color(0xff79e4c2);
 const purple = Color(0xffaaa5ff);
@@ -18,6 +30,16 @@ const bg = Color(0xff101519);
 const panel = Color(0xff1a2229);
 const muted = Color(0xffaebdbd);
 const palette = [mint, purple, amber, Color(0xff82b8ff)];
+const fixedIndexers = [
+  'CDI',
+  'IPCA+',
+  'Prefixado',
+  'Selic',
+  'Outro / não informado',
+];
+const fixedLiquidity = ['Não informada', 'Diária', 'No vencimento'];
+String usd(num cents) =>
+    NumberFormat.currency(locale: 'pt_BR', symbol: 'US\$').format(cents / 100);
 final currency = NumberFormat.currency(locale: 'pt_BR', symbol: 'R\$');
 String reais(num cents) => currency.format(cents / 100);
 String pct(num? value) =>
@@ -137,6 +159,7 @@ class _DashboardState extends State<Dashboard> {
   bool hidden = false;
   String token = '';
   bool syncing = false;
+  bool writing = false;
   int? pieIndex;
   String? portfolioBroker;
   AssetType? portfolioType;
@@ -153,15 +176,61 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<bool> change(VoidCallback update) async {
-    setState(update);
+    if (!mounted || writing) return false;
+    writing = true;
+    final before = widget.store == null ? null : jsonEncode(ledger.data);
     try {
+      setState(update);
       await widget.store?.save(ledger);
       return true;
     } catch (_) {
-      message('Falha ao salvar no aparelho. Tente salvar novamente.');
+      if (mounted && before != null) {
+        setState(
+          () => ledger.data
+            ..clear()
+            ..addAll(jsonDecode(before) as RowData),
+        );
+      }
+      message('Falha ao salvar. A alteração não foi aplicada.');
       return false;
+    } finally {
+      writing = false;
     }
   }
+
+  Future<bool> replaceLedger(Ledger next) async {
+    if (!mounted || writing) return false;
+    writing = true;
+    try {
+      await widget.store?.save(next);
+      if (!mounted) return false;
+      setState(() {
+        ledger.data
+          ..clear()
+          ..addAll(next.data);
+        portfolioBroker = null;
+        selectedSnapshot = null;
+        if (!ledger.configured) tab = 0;
+      });
+      return true;
+    } catch (_) {
+      message('Falha ao salvar. Seus dados anteriores foram preservados.');
+      return false;
+    } finally {
+      writing = false;
+    }
+  }
+
+  Future<void> openDataTools() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => DataToolsPage(
+        ledger: ledger,
+        month: keyMonth,
+        replace: replaceLedger,
+      ),
+    ),
+  );
 
   void snapshot() {
     ledger.snapshots[dayKey(DateTime.now())] = ledger.allocation().reduce(
@@ -302,6 +371,10 @@ class _DashboardState extends State<Dashboard> {
               TextButton(
                 onPressed: enableDemo,
                 child: const Text('Explorar demonstração'),
+              ),
+              TextButton(
+                onPressed: openDataTools,
+                child: const Text('Restaurar backup ou importar'),
               ),
               const SizedBox(height: 16),
               const Center(
@@ -454,6 +527,7 @@ class _DashboardState extends State<Dashboard> {
         ),
         ('Meta de investimento', money(result.income * rule[2] / 100), purple),
       ]),
+      ...personalGoals(),
       heading(
         'Seu plano',
         TextButton(onPressed: editRule, child: const Text('Editar regra')),
@@ -614,9 +688,179 @@ class _DashboardState extends State<Dashboard> {
     }
   }
 
+  bool passesQuality(RowData asset) =>
+      (qualityScore(asset, qualityLabels(profile)) ?? 0) >=
+      (profile['qualityMin'] as int? ?? 3);
+
+  Widget radarExplanation(Plan result, int target, int saved) => surface(
+    ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: const Text('Por que esta sugestão?'),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            [
+              'O orçamento deste mês liberou ${money(ledger.budget(keyMonth).cash)} para investir.',
+              'Separamos ${money(result.emergency)} para a emergência. Faltam ${money(RecommendationExplainer.emergencyGap(target, saved))} hoje e ${money(RecommendationExplainer.emergencyGap(target, saved + result.emergency))} após o aporte simulado.',
+              'A reserva de oportunidade recebe ${money(result.opportunity)} e as metas pessoais recebem ${money(result.goals)}.',
+              'A bolsa fica com ${money(result.free)}. Cada ficha explica preço-teto, queda recente e o espaço da classe na alocação.',
+            ].join('\n\n'),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> configureQuality() async {
+    final labels = qualityLabels(profile);
+    final result = await fields(
+      context,
+      'Critérios de qualidade',
+      [
+        for (var i = 0; i < 5; i++)
+          Input('$i', 'Critério ${i + 1}', labels[i], kind: Kind.text),
+        Input(
+          'minimum',
+          'Nota mínima de 1 a 5',
+          '${profile['qualityMin'] ?? 3}',
+          kind: Kind.integer,
+          min: 1,
+          max: 5,
+        ),
+      ],
+      validate: (values) =>
+          {for (var i = 0; i < 5; i++) (values['$i'] as String).toLowerCase()}
+                  .length ==
+              5
+          ? null
+          : 'Escreva cinco critérios distintos.',
+    );
+    if (result == null || !mounted) return;
+    await change(() {
+      profile['qualityLabels'] = [for (var i = 0; i < 5; i++) result['$i']];
+      profile['qualityMin'] = result['minimum'];
+    });
+  }
+
+  Future<void> reviewQuality(RowData asset) async {
+    final labels = qualityLabels(profile);
+    final assessment = qualityScore(asset, labels) == null
+        ? null
+        : asset['quality'] as List;
+    final result = await fields(context, 'Checklist · ${asset['ticker']}', [
+      for (var i = 0; i < 5; i++)
+        Input(
+          '$i',
+          labels[i],
+          assessment?[i] == true ? '1' : '0',
+          options: const ['Não atende', 'Atende'],
+        ),
+    ]);
+    if (result == null || !mounted) return;
+    await change(() {
+      asset['quality'] = [for (var i = 0; i < 5; i++) result['$i'] == 1];
+      asset['reviewedLabels'] = labels;
+    });
+  }
+
+  List<Widget> personalGoals() {
+    final goals = ledger.rows('goals');
+    final projections = goals.isEmpty
+        ? <GoalProjection>[]
+        : RecommendationExplainer.goals(ledger, plan.goals);
+    return [
+      heading(
+        'Metas pessoais',
+        TextButton(onPressed: () => editGoal(), child: const Text('Nova meta')),
+      ),
+      if (goals.isEmpty)
+        surface(
+          const Text(
+            'Separe uma parte da renda para uma viagem, um curso ou outro plano.',
+          ),
+        ),
+      for (final item in projections)
+        surface(
+          InkWell(
+            onTap: () => editGoal(item.goal),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                progress(
+                  item.goal['title'],
+                  '${money(item.goal['saved'])} de ${money(item.goal['target'])}',
+                  item.goal['saved'] / item.goal['target'],
+                  mint,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${pct(item.goal['salaryPct'])} da renda base · ${money(item.contribution)} neste mês',
+                ),
+                Text(switch (item.months) {
+                  null => 'Sem previsão no ritmo atual',
+                  0 => 'Meta alcançada',
+                  final months => '$months mês(es) no ritmo atual',
+                }, style: const TextStyle(color: muted)),
+              ],
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Future<void> editGoal([RowData? goal]) async {
+    final result = await fields(
+      context,
+      'Meta pessoal',
+      [
+        Input('title', 'Nome da meta', goal?['title'] ?? '', kind: Kind.text),
+        Input(
+          'target',
+          'Valor da meta (R\$)',
+          goal == null ? '' : number(goal['target'] / 100),
+          min: .01,
+        ),
+        Input(
+          'saved',
+          'Valor já guardado (R\$)',
+          goal == null ? '0' : number(goal['saved'] / 100),
+        ),
+        Input(
+          'salaryPct',
+          'Percentual da renda base',
+          number(goal?['salaryPct'] ?? 0),
+          max: 100,
+        ),
+      ],
+      validate: (v) {
+        final existing = ledger
+            .rows('goals')
+            .where((g) => !identical(g, goal))
+            .fold<num>(0, (sum, g) => sum + (g['salaryPct'] as num));
+        return existing + (v['salaryPct'] as num) > 100.000001
+            ? 'A soma dos percentuais das metas deve ficar em até 100% da renda.'
+            : null;
+      },
+    );
+    if (result == null || !mounted) return;
+    await change(() {
+      final row = {
+        ...result,
+        'target': cents(result, 'target'),
+        'saved': cents(result, 'saved'),
+      };
+      if (goal == null) {
+        ledger.rows('goals').add(row);
+      } else {
+        goal.addAll(row);
+      }
+    });
+  }
+
   Plan get plan => recommend(
     available: ledger.budget(keyMonth).cash,
-    emergencyBalance: profile['emergency'],
+    emergencyBalance: ledger.emergencyBalance,
     emergencyGoal: profile['essential'] * 6,
     opportunityBalance: profile['opportunity'],
     priority: (profile['priority'] as num).toDouble(),
@@ -625,19 +869,26 @@ class _DashboardState extends State<Dashboard> {
     risk: profile['risk'],
     targets: ledger.targets,
     holdings: ledger.allocation().take(classes.length).toList(),
+    goalRequest: RecommendationExplainer.requestedForGoals(ledger),
     quotes: ledger
         .rows('assets')
         .where(
           (a) => AssetType.of(a).b3 && AssetType.of(a).group < classes.length,
         )
-        .map((a) => quote(a, simulation: demo))
+        .map(
+          (a) => quote(
+            a,
+            simulation: demo,
+            passesQuality: demo || passesQuality(a),
+          ),
+        )
         .toList(),
   );
 
   List<Widget> radar() {
     final result = plan;
     final target = profile['essential'] * 6 as int;
-    final saved = profile['emergency'] as int;
+    final saved = ledger.emergencyBalance;
     final trigger = result.picks.where((p) => p.trigger).firstOrNull;
     return [
       monthPicker(),
@@ -647,6 +898,7 @@ class _DashboardState extends State<Dashboard> {
         Icons.radar,
         value: money(result.free),
       ),
+      radarExplanation(result, target, saved),
       heading(
         'Prioridade das reservas',
         TextButton(onPressed: editReserves, child: const Text('Ajustar')),
@@ -732,6 +984,7 @@ class _DashboardState extends State<Dashboard> {
     final q = p.quote;
     final a = ledger.rows('assets').firstWhere((a) => a['ticker'] == q.ticker);
     final color = p.buy && p.units > 0 ? mint : amber;
+    final why = RecommendationExplainer.asset(p);
     return surface(
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -790,6 +1043,31 @@ class _DashboardState extends State<Dashboard> {
                 ),
               ),
             ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Por que este ativo?'),
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  [
+                    if (!demo && !passesQuality(a))
+                      qualityScore(a, qualityLabels(profile)) == null
+                          ? 'Faça a revisão de fundamentos para liberar o ativo no Radar.'
+                          : 'A nota de fundamentos ficou abaixo do mínimo definido no Perfil.',
+                    if (q.ceiling > 0)
+                      'Distância do preço-teto: ${money(why.ceilingDifference)} · margem de segurança: ${pct(why.margin)}.'
+                    else
+                      'Informe um preço-teto para calcular a margem de segurança.',
+                    'Maior queda observada: ${pct(why.recentDrop)}.',
+                    'A classe está ${number(why.allocationGap)} ponto(s) percentual(is) abaixo da meta projetada.',
+                    if (p.units > 0)
+                      'O saldo e a alocação comportam ${p.units} unidade(s).',
+                  ].join('\n'),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -837,11 +1115,147 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 
+  Future<void> editCeiling(RowData asset) async {
+    final fiveYears = <String, dynamic>{
+      ...?asset['annualDividends'] as RowData?,
+    };
+    final now = DateTime.now();
+    final result = await fields(
+      context,
+      'Preço-teto de ${asset['ticker']}',
+      [
+        Input(
+          'ceiling',
+          'Preço-teto manual (R\$)',
+          asset['ceiling'] == null ? '' : number(asset['ceiling'] / 100),
+          min: .01,
+          optional: true,
+        ),
+      ],
+      assistLabel: 'Sugerir via Bazin (DY 6%)',
+      assist: (context, controllers) async {
+        final values = await fields(
+          context,
+          'Proventos por unidade · 5 anos completos',
+          [
+            for (var year = now.year - 1; year >= now.year - 5; year--)
+              Input(
+                '$year',
+                '$year · total por unidade (R\$)',
+                fiveYears['$year'] == null
+                    ? ''
+                    : number(fiveYears['$year'] / 100),
+              ),
+          ],
+        );
+        if (values == null || !context.mounted) return;
+        final entries = {
+          for (final key in values.keys) key: cents(values, key),
+        };
+        final estimate = bazinFromFiveYears(entries.values.toList());
+        fiveYears.addAll(entries);
+        controllers['ceiling']!.text = estimate == 0
+            ? ''
+            : number(estimate / 100);
+      },
+    );
+    if (result == null || !mounted) return;
+    await change(() {
+      asset['ceiling'] = result['ceiling'] == null
+          ? null
+          : cents(result, 'ceiling');
+      if (fiveYears.isNotEmpty) {
+        asset['annualDividends'] = fiveYears;
+        final years = [
+          for (var year = now.year - 1; year >= now.year - 5; year--)
+            fiveYears['$year'],
+        ];
+        if (years.every((value) => value is int)) {
+          asset['annual'] = (years.cast<int>().reduce((a, b) => a + b) / 5)
+              .round();
+        }
+      }
+    });
+  }
+
+  bool tradesInUsd(RowData asset) =>
+      AssetType.of(asset).group == 3 && !AssetType.of(asset).b3;
+
+  Future<void> assistPtAx(
+    BuildContext context,
+    Map<String, TextEditingController> controls,
+  ) async {
+    final entry = controls['date']!.text;
+    final date = DateTime.tryParse(entry);
+    if (date == null || dayKey(date) != entry || date.isAfter(DateTime.now())) {
+      throw const FormatException(
+        'Informe uma data válida antes de consultar a PTAX.',
+      );
+    }
+    final rate = await Exchange.ptax(date);
+    if (!context.mounted) return;
+    if (rate == null) {
+      throw const FormatException(
+        'Sem PTAX para esta data. Preencha a taxa manualmente.',
+      );
+    }
+    controls['fxRate']!.text = NumberFormat('0.0000##', 'pt_BR').format(rate);
+  }
+
+  Future<void> editUsdQuote(RowData asset) async {
+    final result = await fields(
+      context,
+      'Cotação em USD · ${asset['ticker']}',
+      [
+        Input(
+          'priceUsd',
+          'Preço atual por unidade em USD',
+          asset['priceUsd'] == null ? '' : number(asset['priceUsd'] / 100),
+          min: .01,
+        ),
+        Input(
+          'fxRate',
+          'USD/BRL da cotação',
+          asset['fxRate'] == null
+              ? ''
+              : NumberFormat('0.0000##', 'pt_BR').format(asset['fxRate']),
+          min: .000001,
+          max: 100000,
+        ),
+        Input(
+          'date',
+          'Data da cotação',
+          dayKey(DateTime.now()),
+          kind: Kind.date,
+        ),
+      ],
+      assistLabel: 'Consultar PTAX do dia',
+      assist: assistPtAx,
+      validate: (v) =>
+          (v['date'] as String).compareTo(dayKey(DateTime.now())) > 0
+          ? 'Informe uma data até hoje.'
+          : null,
+    );
+    if (result == null || !mounted) return;
+    await change(() {
+      asset['priceUsd'] = cents(result, 'priceUsd');
+      asset['fxRate'] = result['fxRate'];
+      asset['price'] = Exchange.toBrl(asset['priceUsd'], asset['fxRate']);
+      asset['quotedAt'] = result['date'];
+      asset['source'] = 'Manual · USD';
+      snapshot();
+    });
+  }
+
   Future<void> editAsset([
     RowData? a,
     bool ceilingOnly = false,
     MarketAsset? entry,
   ]) async {
+    if (ceilingOnly) {
+      await editCeiling(a!);
+      return;
+    }
     if (entry != null) {
       final existing = ledger
           .rows('assets')
@@ -920,10 +1334,28 @@ class _DashboardState extends State<Dashboard> {
           ),
           Input(
             'rate',
-            'Taxa contratada e indexador',
+            'Taxa contratada (ex.: 110% CDI)',
             a?['rate'] ?? '',
             kind: Kind.text,
             optional: true,
+          ),
+          Input(
+            'indexer',
+            'Indexador',
+            '${fixedIndexers.indexOf(a?['indexer'] ?? 'Outro / não informado').clamp(0, 4)}',
+            options: fixedIndexers,
+          ),
+          Input(
+            'liquidity',
+            'Liquidez',
+            '${fixedLiquidity.indexOf(a?['liquidity'] ?? 'Não informada').clamp(0, 2)}',
+            options: fixedLiquidity,
+          ),
+          Input(
+            'reservePurpose',
+            'Finalidade',
+            a?['reservePurpose'] == true ? '1' : '0',
+            options: const ['Outro investimento', 'Reserva de emergência'],
           ),
           Input(
             'maturity',
@@ -984,6 +1416,9 @@ class _DashboardState extends State<Dashboard> {
         ],
       ],
       validate: (v) {
+        if (v['reservePurpose'] == 1 && v['liquidity'] != 1) {
+          return 'A reserva de emergência exige liquidez diária.';
+        }
         final chosen = v['assetType'] == null
             ? type
             : AssetType.values[v['assetType']];
@@ -1010,6 +1445,15 @@ class _DashboardState extends State<Dashboard> {
         next['assetType'] = chosen.name;
         next['group'] = chosen.group;
         next['price'] = cents(result, 'price');
+        if (result.containsKey('liquidity')) {
+          next['liquidity'] = fixedLiquidity[result['liquidity']];
+          next['indexer'] = fixedIndexers[result['indexer']];
+          next['reservePurpose'] = result['reservePurpose'] == 1;
+        }
+        if (previousPrice != next['price'] || !tradesInUsd(next)) {
+          next.remove('priceUsd');
+          next.remove('fxRate');
+        }
         if (result.containsKey('annual')) {
           next['annual'] = result['annual'] == null
               ? null
@@ -1042,7 +1486,7 @@ class _DashboardState extends State<Dashboard> {
     final result = await fields(context, 'Saldos e prioridades', [
       Input(
         'emergency',
-        'Reserva de emergência (R\$)',
+        'Reserva de emergência fora da carteira (R\$)',
         number(profile['emergency'] / 100),
       ),
       Input(
@@ -1391,6 +1835,11 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<void> assetDetail(RowData a) async {
+    final position = ledger
+        .positions()
+        .where((p) => p['ticker'] == a['ticker'])
+        .firstOrNull;
+    final quality = qualityScore(a, qualityLabels(profile));
     final institutions = ledger.brokers;
     final result = await showModalBottomSheet<Object>(
       context: context,
@@ -1419,6 +1868,37 @@ class _DashboardState extends State<Dashboard> {
                 runSpacing: 10,
                 children: [
                   stat('Valor unitário', money(a['price'])),
+                  if (a['priceUsd'] is int)
+                    stat('Cotação USD', usd(a['priceUsd'])),
+                  if (position != null && position['cost'] > 0)
+                    stat(
+                      'Variação em BRL',
+                      pct((position['value'] / position['cost'] - 1) * 100),
+                    ),
+                  if (position?['costUsd'] is int &&
+                      position?['valueUsd'] is int &&
+                      position!['costUsd'] > 0)
+                    stat(
+                      'Variação em USD',
+                      pct(
+                        (position['valueUsd'] / position['costUsd'] - 1) * 100,
+                      ),
+                    ),
+                  if (a['indexer'] != null) stat('Indexador', a['indexer']),
+                  if (a['liquidity'] != null) stat('Liquidez', a['liquidity']),
+                  if (AssetType.of(a).group == 0)
+                    stat(
+                      'Finalidade',
+                      isEmergencyTitle(a)
+                          ? 'Reserva de emergência'
+                          : 'Renda fixa',
+                    ),
+                  if (a['source'] == 'Extrato B3')
+                    stat(
+                      'Preço de referência',
+                      'Extrato · ${a['referenceDate']}',
+                    ),
+
                   if (a['issuer'] != null) stat('Emissor', a['issuer']),
                   if (a['rate'] != null) stat('Taxa contratada', a['rate']),
                   if (a['maturity'] != null) stat('Vencimento', a['maturity']),
@@ -1456,6 +1936,35 @@ class _DashboardState extends State<Dashboard> {
                     stat('Dívida líquida/EBITDA', number(a['debt'])),
                   ],
                 ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  if (AssetType.of(a).b3) ...[
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, 'checklist'),
+                      child: Text(
+                        quality == null
+                            ? 'Revisar fundamentos'
+                            : 'Fundamentos · $quality/5',
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, 'ceiling'),
+                      child: const Text('Preço-teto'),
+                    ),
+                  ],
+                  if (tradesInUsd(a)) ...[
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, 'usd_quote'),
+                      child: const Text('Atualizar cotação USD'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, 'usd_operation'),
+                      child: const Text('Registrar em USD'),
+                    ),
+                  ],
+                ],
+              ),
               heading(
                 'Operações',
                 IconButton(
@@ -1475,7 +1984,9 @@ class _DashboardState extends State<Dashboard> {
                     '${o['type']} · ${units(quantityAtoms(o) / quantityScale)} un.',
                   ),
                   subtitle: Text('${o['date']} · ${brokerLabel(o)}'),
-                  trailing: Text(money(o['price'])),
+                  trailing: Text(
+                    o['unitUsd'] is int ? usd(o['unitUsd']) : money(o['price']),
+                  ),
                   onTap: () => Navigator.pop(context, o),
                 ),
               heading(
@@ -1511,6 +2022,14 @@ class _DashboardState extends State<Dashboard> {
         await editAsset(a);
       case 'operation':
         await addOperation(a['ticker']);
+      case 'usd_operation':
+        await addOperation(a['ticker'], null, true);
+      case 'usd_quote':
+        await editUsdQuote(a);
+      case 'checklist':
+        await reviewQuality(a);
+      case 'ceiling':
+        await editCeiling(a);
       case 'dividend':
         await addDividend(a['ticker']);
       case final RowData operation:
@@ -1518,13 +2037,35 @@ class _DashboardState extends State<Dashboard> {
     }
   }
 
-  Future<void> addOperation(String ticker, [RowData? operation]) async {
+  Future<void> addOperation(
+    String ticker, [
+    RowData? operation,
+    bool originalUsd = false,
+  ]) async {
+    final isUsd = originalUsd || operation?['unitUsd'] is int;
     const types = ['Compra', 'Venda', 'Bonificação'];
     RowData record(RowData values) => {
       'ticker': ticker,
       'type': types[values['type']],
-      'price': cents(values, 'price'),
+      'price': isUsd
+          ? Exchange.toBrl(cents(values, 'price'), values['fxRate'])
+          : cents(values, 'price'),
       'quantityAtoms': (values['quantity'] * quantityScale).round(),
+      if (isUsd) ...{
+        'unitUsd': cents(values, 'price'),
+        'fxRate': values['fxRate'],
+        'totalBrl': Exchange.totalBrl(
+          cents(values, 'price'),
+          (values['quantity'] * quantityScale).round(),
+          values['fxRate'],
+        ),
+      } else if (operation?['totalBrl'] != null &&
+          cents(values, 'price') == operation!['price'] &&
+          (values['quantity'] * quantityScale).round() ==
+              quantityAtoms(operation))
+        'totalBrl': operation['totalBrl']
+      else
+        'totalBrl': null,
       'date': values['date'],
       'broker': values['broker'],
     };
@@ -1559,9 +2100,25 @@ class _DashboardState extends State<Dashboard> {
         ),
         Input(
           'price',
-          'Preço ou custo por unidade em reais (R\$)',
-          operation == null ? '0' : number(operation['price'] / 100),
+          isUsd
+              ? 'Preço ou custo por unidade em USD'
+              : 'Preço ou custo por unidade em reais (R\$)',
+          operation == null
+              ? '0'
+              : number(
+                  (isUsd ? operation['unitUsd'] : operation['price']) / 100,
+                ),
         ),
+        if (isUsd)
+          Input(
+            'fxRate',
+            'USD/BRL na data da operação',
+            operation == null
+                ? ''
+                : NumberFormat('0.0000##', 'pt_BR').format(operation['fxRate']),
+            min: .000001,
+            max: 100000,
+          ),
         Input(
           'date',
           'Data',
@@ -1569,6 +2126,8 @@ class _DashboardState extends State<Dashboard> {
           kind: Kind.date,
         ),
       ],
+      assistLabel: isUsd ? 'Consultar PTAX do dia' : null,
+      assist: isUsd ? assistPtAx : null,
       validate: (v) {
         if ((v['date'] as String).compareTo(dayKey(DateTime.now())) > 0) {
           return 'Informe uma data até hoje.';
@@ -1588,7 +2147,7 @@ class _DashboardState extends State<Dashboard> {
         return null;
       },
     );
-    if (result != null) {
+    if (result != null && mounted) {
       await change(() {
         if (operation == null) {
           ledger.rows('operations').add(record(result));
@@ -1955,6 +2514,9 @@ Future<RowData?> fields(
   List<Input> specs, {
   String? Function(RowData)? validate,
   bool removable = false,
+  String? assistLabel,
+  Future<void> Function(BuildContext, Map<String, TextEditingController>)?
+  assist,
 }) => showDialog<RowData>(
   context: context,
   builder: (_) => FormDialog(
@@ -1962,6 +2524,8 @@ Future<RowData?> fields(
     specs: specs,
     validate: validate,
     removable: removable,
+    assistLabel: assistLabel,
+    assist: assist,
   ),
 );
 
@@ -1972,11 +2536,16 @@ class FormDialog extends StatefulWidget {
     required this.specs,
     this.validate,
     this.removable = false,
+    this.assistLabel,
+    this.assist,
   });
   final String title;
   final List<Input> specs;
   final String? Function(RowData)? validate;
   final bool removable;
+  final String? assistLabel;
+  final Future<void> Function(BuildContext, Map<String, TextEditingController>)?
+  assist;
   @override
   State<FormDialog> createState() => _FormDialogState();
 }
@@ -1987,6 +2556,28 @@ class _FormDialogState extends State<FormDialog> {
     for (final s in widget.specs) s.key: TextEditingController(text: s.initial),
   };
   String? error;
+  bool assisting = false;
+  Future<void> runAssistant() async {
+    setState(() {
+      assisting = true;
+      error = null;
+    });
+    try {
+      await widget.assist!(context, controllers);
+    } on FormatException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error =
+              'Consulta indisponível. Você pode preencher o valor manualmente.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => assisting = false);
+    }
+  }
+
   @override
   void dispose() {
     for (final c in controllers.values) {
@@ -2019,6 +2610,17 @@ class _FormDialogState extends State<FormDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (widget.assistLabel != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: assisting ? null : runAssistant,
+                  icon: Icon(
+                    assisting ? Icons.hourglass_top : Icons.auto_fix_high,
+                  ),
+                  label: Text(widget.assistLabel!),
+                ),
+              ),
             for (final spec in widget.specs)
               inputField(spec, controllers[spec.key]!),
             if (error != null)
@@ -2037,7 +2639,10 @@ class _FormDialogState extends State<FormDialog> {
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancelar'),
       ),
-      FilledButton(onPressed: submit, child: const Text('Salvar')),
+      FilledButton(
+        onPressed: assisting ? null : submit,
+        child: const Text('Salvar'),
+      ),
     ],
   );
 }
@@ -2073,7 +2678,7 @@ class _WizardState extends State<Wizard> {
     [
       Input(
         'emergency',
-        'Reserva de emergência (R\$)',
+        'Reserva de emergência fora da carteira (R\$)',
         number(p['emergency'] / 100),
       ),
       Input(

@@ -1,0 +1,24 @@
+CREATE TABLE IF NOT EXISTS ledger_metadata (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS budget_transactions (
+  ordinal INTEGER PRIMARY KEY,
+  payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assets (
+  ordinal INTEGER PRIMARY KEY,
+  payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS portfolio_operations (
+  ordinal INTEGER PRIMARY KEY,
+  payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dividends (
+  ordinal INTEGER PRIMARY KEY,
+  payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS goals (
+  ordinal INTEGER PRIMARY KEY,
+  payload TEXT NOT NULL
+);

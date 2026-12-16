@@ -29,6 +29,7 @@ export interface RecommendationInput {
   opportunityBalance: number;
   priority: number;
   opportunityRate: number;
+  goalRequest?: number;
   objective: Objective;
   risk: Risk;
   targets: ByClass;
@@ -40,6 +41,8 @@ export interface Pick {
   quote: Quote;
   margin: number | null;
   score: number;
+  recentDrop: number;
+  targetGap: number;
   units: number;
   amount: number;
   buy: boolean;
@@ -49,6 +52,7 @@ export interface Pick {
 export interface Recommendation {
   emergency: number;
   opportunity: number;
+  goals: number;
   free: number;
   unallocated: number;
   opportunityUse: number;
@@ -71,7 +75,8 @@ export function recommend(input: RecommendationInput): Recommendation {
     Math.ceil(cash * limit(input.priority, 100) / 100),
   );
   const opportunity = Math.floor((cash - emergency) * limit(input.opportunityRate, 100) / 100);
-  const free = cash - emergency - opportunity;
+  const goals = limit(input.goalRequest ?? 0, cash - emergency - opportunity);
+  const free = cash - emergency - opportunity - goals;
   const holdings = [...input.holdings];
   holdings[0] += emergency + opportunity;
   const total = holdings.reduce((sum, value) => sum + value, free);
@@ -96,7 +101,8 @@ export function recommend(input: RecommendationInput): Recommendation {
       (total > 0 ? Math.min(21, gaps[quote.group] * 100 / total) : 0) + (fit ? 10 : 0);
     const eligible = quote.usable && input.risk > 0 && quote.group > 0 && fit;
     const buy = eligible && (margin ?? 0) > 0 && score >= 20 && gaps[quote.group] > 0;
-    return { quote, margin, score, buy, trigger: eligible && quote.conviction && (margin ?? 0) > 15 };
+    const targetGap = total > 0 ? Math.max(0, input.targets[quote.group] - holdings[quote.group] * 100 / total) : 0;
+    return { quote, margin, score, recentDrop: drop, targetGap, buy, trigger: eligible && quote.conviction && (margin ?? 0) > 15 };
   }).sort((a, b) => b.score - a.score || (a.quote.ticker < b.quote.ticker ? -1 :
     a.quote.ticker > b.quote.ticker ? 1 : 0));
 
@@ -123,5 +129,5 @@ export function recommend(input: RecommendationInput): Recommendation {
       }
     }
   }
-  return { emergency, opportunity, free, unallocated, opportunityUse, opportunityTicker, picks };
+  return { emergency, opportunity, goals, free, unallocated, opportunityUse, opportunityTicker, picks };
 }

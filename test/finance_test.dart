@@ -5,8 +5,11 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:rumo_financeiro/data.dart';
 import 'package:rumo_financeiro/engine.dart';
 import 'package:rumo_financeiro/main.dart';
+import 'package:rumo_financeiro/local_store.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('orçamento reserva essenciais e distribui centavos de parcelas', () {
     final ledger = Ledger.empty();
     ledger.profile.addAll({'income': 100000, 'essential': 50000});
@@ -88,7 +91,11 @@ void main() {
   test('armazenamento local grava em ordem e reabre os lançamentos', () async {
     final temp = await Directory.systemTemp.createTemp('rumo_test_');
     addTearDown(() => temp.delete(recursive: true));
-    final store = LocalStore(File('${temp.path}/ledger.json'));
+    final store = await LocalStore.openAt(
+      temp,
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    addTearDown(store.close);
     final ledger = await store.load();
     final initial = store.save(ledger);
     ledger.profile['income'] = 250000;

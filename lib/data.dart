@@ -1,8 +1,4 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
-
-import 'package:path_provider/path_provider.dart';
 
 import 'asset_types.dart';
 import 'engine.dart';
@@ -21,7 +17,9 @@ String monthKey(DateTime d) => d.toIso8601String().substring(0, 7);
 String dayKey(DateTime d) => d.toIso8601String().substring(0, 10);
 
 class Ledger {
-  Ledger(this.data);
+  Ledger(this.data) {
+    data.putIfAbsent('goals', () => <RowData>[]);
+  }
   factory Ledger.empty() => Ledger({
     'profile': <String, dynamic>{
       'income': 0,
@@ -41,6 +39,7 @@ class Ledger {
     'assets': [],
     'operations': [],
     'dividends': [],
+    'goals': [],
     'snapshots': <String, dynamic>{},
   });
   final RowData data;
@@ -52,12 +51,10 @@ class Ledger {
       ((data['rules'][month] ?? profile['budget']) as List).cast<num>();
   List<num> get targets => (profile['targets'] as List).cast<num>();
 
-  ({int income, List<int> spent, int cash, int balance}) budget(String month) {
-    final spent = [0, 0, 0];
-    var income = profile['income'] as int;
+  Iterable<(RowData, int, int)> monthlyTransactions(String month) sync* {
+    final end = DateTime.parse('$month-01');
     for (final row in rows('transactions')) {
       final start = DateTime.parse(row['date']);
-      final end = DateTime.parse('$month-01');
       final elapsed = (end.year - start.year) * 12 + end.month - start.month;
       final parts = row['parts'] as int;
       if (elapsed < 0 || (parts > 0 && elapsed >= parts)) continue;
@@ -65,6 +62,14 @@ class Ledger {
       final value = parts == 0
           ? amount
           : amount ~/ parts + (elapsed < amount % parts ? 1 : 0);
+      yield (row, value, elapsed);
+    }
+  }
+
+  ({int income, List<int> spent, int cash, int balance}) budget(String month) {
+    final spent = [0, 0, 0];
+    var income = profile['income'] as int;
+    for (final (row, value, _) in monthlyTransactions(month)) {
       final bucket = row['bucket'] as int;
       if (bucket < 0) {
         income += value;
@@ -105,14 +110,14 @@ class Ledger {
           final date = (a.value['date'] as String).compareTo(b.value['date']);
           return date == 0 ? a.key.compareTo(b.key) : date;
         });
-    final holdings = <(String, String), (int, int)>{};
+    final holdings = <(String, String), (int, int, int?)>{};
     for (final entry in operations) {
       final row = entry.value;
       if (until != null && (row['date'] as String).compareTo(until) > 0) break;
       final ticker = row['ticker'] as String;
       final institution = brokerKey(row);
       final key = (ticker, institution);
-      final (held, cost) = holdings[key] ?? (0, 0);
+      final (held, cost, usdCost) = holdings[key] ?? (0, 0, 0);
       final quantity = quantityAtoms(row);
       final price = row['price'] as int;
       if (row['type'] == 'Venda') {
@@ -122,32 +127,62 @@ class Ledger {
           );
         }
         final left = held - quantity;
-        holdings[key] = (left, prorated(cost, left, held));
+        holdings[key] = (
+          left,
+          prorated(cost, left, held),
+          left == 0
+              ? 0
+              : usdCost == null
+              ? null
+              : prorated(usdCost, left, held),
+        );
       } else {
         holdings[key] = (
           held + quantity,
-          cost + prorated(price, quantity, quantityScale),
+          cost +
+              ((row['totalBrl'] as int?) ??
+                  prorated(price, quantity, quantityScale)),
+          usdCost != null && row['unitUsd'] is int
+              ? usdCost + prorated(row['unitUsd'], quantity, quantityScale)
+              : null,
         );
       }
     }
-    final totals = <String, (int, int)>{};
+    final totals = <String, (int, int, int?)>{};
     for (final entry in holdings.entries) {
       final (ticker, institution) = entry.key;
       if (broker != null && broker != institution) continue;
-      final (held, cost) = totals[ticker] ?? (0, 0);
-      totals[ticker] = (held + entry.value.$1, cost + entry.value.$2);
+      final (count, brl, usd) = entry.value;
+      if (count == 0) continue;
+      final (held, cost, usdCost) = totals[ticker] ?? (0, 0, 0);
+      totals[ticker] = (
+        held + count,
+        cost + brl,
+        usd != null && usdCost != null ? usd + usdCost : null,
+      );
     }
     return [
       for (final asset in rows('assets'))
-        if (totals[asset['ticker']] case (final held, final cost) when held > 0)
+        if (totals[asset['ticker']] case (final held, final cost, final usdCost)
+            when held > 0)
           {
             ...asset,
             'quantity': held / quantityScale,
             'cost': cost,
+            'costUsd': usdCost,
+            if (asset['priceUsd'] is int)
+              'valueUsd': prorated(asset['priceUsd'], held, quantityScale),
             'value': prorated(asset['price'], held, quantityScale),
           },
     ];
   }
+
+  int get emergencyBalance => positions()
+      .where((asset) => isEmergencyTitle(asset))
+      .fold(
+        profile['emergency'] as int,
+        (sum, asset) => sum + (asset['value'] as int),
+      );
 
   List<int> allocation({String? broker}) {
     final reserves = broker == null
@@ -219,10 +254,17 @@ class Ledger {
   }
 }
 
+bool isEmergencyTitle(RowData asset) =>
+    AssetType.of(asset).group == 0 &&
+    asset['liquidity'] == 'Diária' &&
+    asset['reservePurpose'] == true &&
+    (asset['maturity'] == null ||
+        (asset['maturity'] as String).compareTo(dayKey(DateTime.now())) >= 0);
+
 int ceiling(RowData a) =>
     (a['ceiling'] as int?) ?? (((a['annual'] as int?) ?? 0) / .06).round();
 
-Quote quote(RowData a, {required bool simulation}) {
+Quote quote(RowData a, {required bool simulation, bool passesQuality = true}) {
   final source = a['source'];
   final date = DateTime.tryParse(a['quotedAt'] ?? '');
   return (
@@ -240,33 +282,11 @@ Quote quote(RowData a, {required bool simulation}) {
     growth: (a['growth'] as num?)?.toDouble(),
     perennial: a['perennial'] == true,
     conviction: a['conviction'] == true,
-    usable: source == 'Simulação'
-        ? simulation
-        : date != null &&
-              DateTime.now().difference(date) <= const Duration(days: 7),
+    usable:
+        passesQuality &&
+        (source == 'Simulação'
+            ? simulation
+            : date != null &&
+                  DateTime.now().difference(date) <= const Duration(days: 7)),
   );
-}
-
-class LocalStore {
-  LocalStore(this.file);
-  final File file;
-  Future<void> pending = Future.value();
-  static Future<LocalStore> open() async {
-    final dir = await getApplicationSupportDirectory();
-    return LocalStore(File('${dir.path}/financas-v1.json'));
-  }
-
-  Future<Ledger> load() async => await file.exists()
-      ? Ledger(jsonDecode(await file.readAsString()) as RowData)
-      : Ledger.empty();
-  Future<void> save(Ledger ledger) {
-    final contents = jsonEncode(ledger.data);
-    final next = pending.then((_) async {
-      final temp = File('${file.path}.tmp');
-      await temp.writeAsString(contents, flush: true);
-      await temp.rename(file.path);
-    });
-    pending = next.then<void>((_) {}, onError: (Object _) {});
-    return next;
-  }
 }
