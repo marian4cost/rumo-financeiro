@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'asset_types.dart';
 import 'engine.dart';
 
 typedef RowData = Map<String, dynamic>;
@@ -82,59 +83,79 @@ class Ledger {
     return (income: income, spent: spent, cash: cash.toInt(), balance: balance);
   }
 
-  List<RowData> positions({String? until, RowData? extra}) {
-    final operations = [...rows('operations'), ?extra].asMap().entries.toList()
-      ..sort((a, b) {
-        final date = (a.value['date'] as String).compareTo(b.value['date']);
-        return date == 0 ? a.key.compareTo(b.key) : date;
-      });
-    final totals = <String, ({int quantity, int cost})>{};
+  Map<String, String> get brokers => {
+    for (final row in [...rows('operations'), ...rows('dividends')])
+      brokerKey(row): brokerKey(row).isEmpty
+          ? 'Sem corretora'
+          : brokerLabel(row),
+  };
+
+  List<RowData> positions({
+    String? until,
+    RowData? extra,
+    RowData? replacing,
+    String? broker,
+  }) {
+    final operations =
+        [
+          for (final row in rows('operations'))
+            identical(row, replacing) ? extra! : row,
+          if (replacing == null) ?extra,
+        ].asMap().entries.toList()..sort((a, b) {
+          final date = (a.value['date'] as String).compareTo(b.value['date']);
+          return date == 0 ? a.key.compareTo(b.key) : date;
+        });
+    final holdings = <(String, String), (int, int)>{};
     for (final entry in operations) {
       final row = entry.value;
       if (until != null && (row['date'] as String).compareTo(until) > 0) break;
       final ticker = row['ticker'] as String;
-      final old = totals[ticker] ?? (quantity: 0, cost: 0);
-      final quantity = row['quantity'] as int;
+      final institution = brokerKey(row);
+      final key = (ticker, institution);
+      final (held, cost) = holdings[key] ?? (0, 0);
+      final quantity = quantityAtoms(row);
       final price = row['price'] as int;
       if (row['type'] == 'Venda') {
-        if (quantity > old.quantity) {
-          throw StateError('Saldo insuficiente em $ticker na data da venda.');
+        if (quantity > held) {
+          throw StateError(
+            'Saldo insuficiente em $ticker em ${brokerLabel(row)} na data da venda.',
+          );
         }
-        final left = old.quantity - quantity;
-        totals[ticker] = (
-          quantity: left,
-          cost: (old.cost * left / old.quantity).round(),
-        );
+        final left = held - quantity;
+        holdings[key] = (left, prorated(cost, left, held));
       } else {
-        totals[ticker] = (
-          quantity: old.quantity + quantity,
-          cost: old.cost + price * quantity,
+        holdings[key] = (
+          held + quantity,
+          cost + prorated(price, quantity, quantityScale),
         );
       }
     }
-    return rows('assets')
-        .where((a) => (totals[a['ticker']]?.quantity ?? 0) > 0)
-        .map((a) {
-          final pos = totals[a['ticker']]!;
-          return {
-            ...a,
-            'quantity': pos.quantity,
-            'cost': pos.cost,
-            'value': pos.quantity * (a['price'] as int),
-          };
-        })
-        .toList();
+    final totals = <String, (int, int)>{};
+    for (final entry in holdings.entries) {
+      final (ticker, institution) = entry.key;
+      if (broker != null && broker != institution) continue;
+      final (held, cost) = totals[ticker] ?? (0, 0);
+      totals[ticker] = (held + entry.value.$1, cost + entry.value.$2);
+    }
+    return [
+      for (final asset in rows('assets'))
+        if (totals[asset['ticker']] case (final held, final cost) when held > 0)
+          {
+            ...asset,
+            'quantity': held / quantityScale,
+            'cost': cost,
+            'value': prorated(asset['price'], held, quantityScale),
+          },
+    ];
   }
 
-  List<int> allocation() {
-    final values = [
-      (profile['emergency'] as int) + (profile['opportunity'] as int),
-      0,
-      0,
-      0,
-    ];
-    for (final pos in positions()) {
-      values[pos['group'] as int] += pos['value'] as int;
+  List<int> allocation({String? broker}) {
+    final reserves = broker == null
+        ? (profile['emergency'] as int) + (profile['opportunity'] as int)
+        : 0;
+    final values = [reserves, 0, 0, 0, 0];
+    for (final pos in positions(broker: broker)) {
+      values[AssetType.of(pos).group] += pos['value'] as int;
     }
     return values;
   }
@@ -206,7 +227,7 @@ Quote quote(RowData a, {required bool simulation}) {
   final date = DateTime.tryParse(a['quotedAt'] ?? '');
   return (
     ticker: a['ticker'],
-    group: a['group'],
+    group: AssetType.of(a).group,
     price: a['price'],
     ceiling: ceiling(a),
     month: (a['month'] as num?)?.toDouble(),

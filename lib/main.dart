@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
+import 'asset_types.dart';
 import 'data.dart';
 import 'engine.dart';
 import 'market.dart';
+
+part 'market_view.dart';
 
 const mint = Color(0xff79e4c2);
 const purple = Color(0xffaaa5ff);
@@ -19,6 +22,7 @@ final currency = NumberFormat.currency(locale: 'pt_BR', symbol: 'R\$');
 String reais(num cents) => currency.format(cents / 100);
 String pct(num? value) =>
     value == null ? '—' : '${NumberFormat('0.0', 'pt_BR').format(value)}%';
+String units(num value) => NumberFormat('0.########', 'pt_BR').format(value);
 String number(num? value) =>
     value == null ? '—' : NumberFormat('0.##', 'pt_BR').format(value);
 double? parse(String raw) {
@@ -134,6 +138,8 @@ class _DashboardState extends State<Dashboard> {
   String token = '';
   bool syncing = false;
   int? pieIndex;
+  String? portfolioBroker;
+  AssetType? portfolioType;
   String? selectedSnapshot;
   bool get demo => ledger.data['demo'] == true;
   String get keyMonth => monthKey(month);
@@ -198,6 +204,9 @@ class _DashboardState extends State<Dashboard> {
           'quantity': units,
           'price': cost,
           'type': 'Compra',
+          'broker': ticker == 'BBAS3' || ticker == 'MXRF11'
+              ? 'Corretora Horizonte'
+              : 'Invest Banco',
           'date': dayKey(DateTime(month.year, month.month - 4, 10)),
         });
       }
@@ -306,7 +315,7 @@ class _DashboardState extends State<Dashboard> {
         ),
       );
     }
-    final titles = ['Orçamento', 'Radar', 'Carteira', 'Perfil'];
+    final titles = ['Orçamento', 'Radar', 'Carteira', 'Mercado', 'Perfil'];
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 18,
@@ -345,26 +354,34 @@ class _DashboardState extends State<Dashboard> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 900),
-            child: ListView(
-              key: ValueKey(tab),
-              padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
-              children: [
-                if (demo)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      'MODO DEMONSTRAÇÃO · Dados fictícios',
-                      style: TextStyle(color: amber, fontSize: 12),
-                    ),
+            child: tab == 3
+                ? MarketView(
+                    assets: ledger.rows('assets'),
+                    viewAsset: assetDetail,
+                    addAsset: (entry) => editAsset(null, false, entry),
+                    addManual: () => editAsset(),
+                    token: token,
+                  )
+                : ListView(
+                    key: ValueKey(tab),
+                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+                    children: [
+                      if (demo)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            'MODO DEMONSTRAÇÃO · Dados fictícios',
+                            style: TextStyle(color: amber, fontSize: 12),
+                          ),
+                        ),
+                      ...switch (tab) {
+                        0 => budgetView(),
+                        1 => radar(),
+                        2 => portfolio(),
+                        _ => settings(),
+                      },
+                    ],
                   ),
-                ...switch (tab) {
-                  0 => budgetView(),
-                  1 => radar(),
-                  2 => portfolio(),
-                  _ => settings(),
-                },
-              ],
-            ),
           ),
         ),
       ),
@@ -372,13 +389,14 @@ class _DashboardState extends State<Dashboard> {
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() => tab = i),
         destinations: List.generate(
-          4,
+          titles.length,
           (i) => NavigationDestination(
             icon: Icon(
               [
                 Icons.account_balance_wallet_outlined,
                 Icons.radar,
                 Icons.donut_large,
+                Icons.query_stats,
                 Icons.person_outline,
               ][i],
             ),
@@ -606,9 +624,12 @@ class _DashboardState extends State<Dashboard> {
     objective: profile['objective'],
     risk: profile['risk'],
     targets: ledger.targets,
-    holdings: ledger.allocation(),
+    holdings: ledger.allocation().take(classes.length).toList(),
     quotes: ledger
         .rows('assets')
+        .where(
+          (a) => AssetType.of(a).b3 && AssetType.of(a).group < classes.length,
+        )
         .map((a) => quote(a, simulation: demo))
         .toList(),
   );
@@ -687,7 +708,10 @@ class _DashboardState extends State<Dashboard> {
       Align(
         alignment: Alignment.centerLeft,
         child: OutlinedButton.icon(
-          onPressed: syncing || ledger.rows('assets').isEmpty ? null : sync,
+          onPressed:
+              syncing || !ledger.rows('assets').any((a) => AssetType.of(a).b3)
+              ? null
+              : sync,
           icon: const Icon(Icons.sync, size: 18),
           label: Text(syncing ? 'Atualizando…' : 'Atualizar pela BRAPI'),
         ),
@@ -776,10 +800,7 @@ class _DashboardState extends State<Dashboard> {
     var count = 0;
     final errors = <String>[];
     for (final a
-        in ledger
-            .rows('assets')
-            .where((a) => (a['group'] as int) > 0)
-            .toList()) {
+        in ledger.rows('assets').where((a) => AssetType.of(a).b3).toList()) {
       try {
         final updated = await refreshQuote(a['ticker'], token);
         if (!mounted) return;
@@ -816,29 +837,111 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 
-  Future<void> editAsset([RowData? a, bool ceilingOnly = false]) async {
+  Future<void> editAsset([
+    RowData? a,
+    bool ceilingOnly = false,
+    MarketAsset? entry,
+  ]) async {
+    if (entry != null) {
+      final existing = ledger
+          .rows('assets')
+          .where((asset) => asset['ticker'] == entry.ticker)
+          .firstOrNull;
+      if (existing != null) {
+        await assetDetail(existing);
+        return;
+      }
+    }
+    var type = a == null ? AssetType.stock : AssetType.of(a);
+    if (a == null) {
+      final inferred = entry == null
+          ? AssetType.stock
+          : AssetType.fromBrapi(entry.subtype);
+      final category = await fields(context, 'Tipo de ativo', [
+        Input(
+          'type',
+          'Tipo',
+          '${inferred.index}',
+          options: AssetType.values.map((t) => t.label).toList(),
+        ),
+      ]);
+      if (category == null || !mounted) return;
+      type = AssetType.values[category['type']];
+    }
     final result = await fields(
       context,
       ceilingOnly ? 'Preço-teto de ${a!['ticker']}' : 'Dados do ativo',
       [
         if (!ceilingOnly) ...[
-          if (a == null) const Input('ticker', 'Ticker', '', kind: Kind.ticker),
-          Input('group', 'Classe', '${a?['group'] ?? 1}', options: classes),
+          if (a == null)
+            Input(
+              'ticker',
+              'Ticker ou código próprio',
+              entry?.ticker ?? '',
+              kind: Kind.ticker,
+            ),
+          if (a != null)
+            Input(
+              'assetType',
+              'Tipo',
+              '${type.index}',
+              options: AssetType.values.map((t) => t.label).toList(),
+            ),
+          Input(
+            'name',
+            'Nome do ativo',
+            a?['name'] ?? entry?.name ?? '',
+            kind: Kind.text,
+            optional: true,
+          ),
+          Input(
+            'segment',
+            'Setor ou segmento',
+            a?['segment'] ?? entry?.sector ?? '',
+            kind: Kind.text,
+            optional: true,
+          ),
           Input(
             'price',
-            'Cotação atual (R\$)',
-            a == null ? '' : number(a['price'] / 100),
+            'Valor atual por unidade em reais (R\$)',
+            a == null
+                ? number(entry?.price).replaceFirst('—', '')
+                : number(a['price'] / 100),
             min: .01,
           ),
         ],
-        Input(
-          'ceiling',
-          'Preço-teto manual (R\$)',
-          a?['ceiling'] == null ? '' : number(a!['ceiling'] / 100),
-          optional: true,
-          min: .01,
-        ),
-        if (!ceilingOnly) ...[
+        if (!ceilingOnly && type.group == 0) ...[
+          Input(
+            'issuer',
+            'Emissor',
+            a?['issuer'] ?? '',
+            kind: Kind.text,
+            optional: true,
+          ),
+          Input(
+            'rate',
+            'Taxa contratada e indexador',
+            a?['rate'] ?? '',
+            kind: Kind.text,
+            optional: true,
+          ),
+          Input(
+            'maturity',
+            'Vencimento',
+            a?['maturity'] ?? '',
+            kind: Kind.date,
+            optional: true,
+          ),
+        ],
+        if (ceilingOnly || type.group > 0)
+          Input(
+            'ceiling',
+            'Preço-teto manual (R\$)',
+            a?['ceiling'] == null ? '' : number(a!['ceiling'] / 100),
+            optional: true,
+            min: .01,
+          ),
+        if (!ceilingOnly && type.group > 0) ...[
           Input(
             'annual',
             'Dividendo médio anual por unidade (R\$)',
@@ -855,13 +958,16 @@ class _DashboardState extends State<Dashboard> {
             ('roe', 'ROE (%)'),
             ('growth', 'Crescimento da receita (%)'),
             ('debt', 'Dívida líquida / EBITDA'),
+            ('netMargin', 'Margem líquida (%)'),
+            ('revenue', 'Receita (R\$)'),
           ])
             Input(
               key,
               label,
               a?[key] == null ? '' : number(a![key]),
               optional: true,
-              min: -10000,
+              min: key == 'revenue' ? 0 : -10000,
+              max: key == 'revenue' ? 100000000000000 : 1000000000,
             ),
           Input(
             'perennial',
@@ -877,29 +983,56 @@ class _DashboardState extends State<Dashboard> {
           ),
         ],
       ],
-      validate: (v) =>
-          a == null &&
-              ledger.rows('assets').any((x) => x['ticker'] == v['ticker'])
-          ? 'Ticker já cadastrado.'
-          : null,
+      validate: (v) {
+        final chosen = v['assetType'] == null
+            ? type
+            : AssetType.values[v['assetType']];
+        final ticker = a?['ticker'] ?? v['ticker'];
+        if (!ceilingOnly &&
+            chosen.b3 &&
+            !RegExp(r'^[A-Z0-9]{3,14}$').hasMatch(ticker)) {
+          return 'Informe um ticker válido da B3.';
+        }
+        if (a == null &&
+            ledger.rows('assets').any((x) => x['ticker'] == ticker)) {
+          return 'Esse código já foi cadastrado.';
+        }
+        return null;
+      },
     );
     if (result == null) return;
     await change(() {
       final next = a ?? <String, dynamic>{'ticker': result['ticker']};
       if (!ceilingOnly) {
+        final chosen = a == null ? type : AssetType.values[result['assetType']];
+        final previousPrice = next['price'];
         next.addAll(result);
+        next['assetType'] = chosen.name;
+        next['group'] = chosen.group;
         next['price'] = cents(result, 'price');
-        next['annual'] = result['annual'] == null
-            ? null
-            : cents(result, 'annual');
-        next['perennial'] = result['perennial'] == 1;
-        next['conviction'] = result['conviction'] == 1;
-        next['source'] = 'Manual';
-        next['quotedAt'] = DateTime.now().toIso8601String();
+        if (result.containsKey('annual')) {
+          next['annual'] = result['annual'] == null
+              ? null
+              : cents(result, 'annual');
+          next['perennial'] = result['perennial'] == 1;
+          next['conviction'] = result['conviction'] == 1;
+        }
+        if (entry != null &&
+            next['price'] == ((entry.price ?? 0) * 100).round()) {
+          next['source'] = 'BRAPI · catálogo';
+          next['marketCap'] = entry.marketCap;
+          next['dayChange'] = entry.change;
+        } else if (previousPrice != next['price'] ||
+            next['source'] == 'Manual') {
+          next['source'] = 'Manual';
+          next['quotedAt'] = DateTime.now().toIso8601String();
+        }
       }
-      next['ceiling'] = result['ceiling'] == null
-          ? null
-          : cents(result, 'ceiling');
+      if (result.containsKey('ceiling')) {
+        next['ceiling'] = result['ceiling'] == null
+            ? null
+            : cents(result, 'ceiling');
+      }
       if (a == null) ledger.rows('assets').add(next);
       snapshot();
     });
@@ -943,16 +1076,28 @@ class _DashboardState extends State<Dashboard> {
   }
 
   List<Widget> portfolio() {
-    final positions = ledger.positions();
-    final amounts = ledger.allocation();
+    final broker = ledger.brokers.containsKey(portfolioBroker)
+        ? portfolioBroker
+        : null;
+    const positionClasses = [...classes, 'Outras exposições'];
+    const positionColors = [...palette, Color(0xffee9bc5)];
+    final allPositions = ledger.positions(broker: broker);
+    final positions = allPositions
+        .where((p) => portfolioType == null || AssetType.of(p) == portfolioType)
+        .toList();
+    final amounts = ledger.allocation(broker: broker);
+    final reserves = broker == null
+        ? (profile['emergency'] as int) + (profile['opportunity'] as int)
+        : 0;
     final total = amounts.reduce((a, b) => a + b);
-    final cost = positions.fold(amounts[0], (n, p) => n + (p['cost'] as int));
+    final cost = allPositions.fold(reserves, (n, p) => n + (p['cost'] as int));
     final now = DateTime.now();
     final daysAgo = dayKey(DateTime(now.year - 1, now.month, now.day));
     final dividends = ledger
         .rows('dividends')
         .where(
           (d) =>
+              (broker == null || brokerKey(d) == broker) &&
               (d['date'] as String).compareTo(daysAgo) > 0 &&
               (d['date'] as String).compareTo(dayKey(now)) <= 0,
         )
@@ -965,11 +1110,41 @@ class _DashboardState extends State<Dashboard> {
     return [
       hero(
         'Minha carteira',
-        'Patrimônio total',
+        broker == null
+            ? 'Patrimônio consolidado'
+            : ledger.brokers[broker] ?? 'Patrimônio',
         Icons.donut_large,
         value: money(total),
       ),
       const SizedBox(height: 14),
+      Row(
+        children: [
+          Expanded(
+            child: DropdownButton<String?>(
+              isExpanded: true,
+              value: broker,
+              items: [
+                const DropdownMenuItem(
+                  value: null,
+                  child: Text('Todas as corretoras'),
+                ),
+                for (final entry in ledger.brokers.entries)
+                  DropdownMenuItem(
+                    value: entry.key,
+                    child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => setState(() => portfolioBroker = v),
+            ),
+          ),
+          const SizedBox(width: 10),
+          FilledButton.tonalIcon(
+            onPressed: () => editAsset(),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Novo ativo'),
+          ),
+        ],
+      ),
       metrics([
         ('Patrimônio', money(total), mint),
         ('Valor investido', money(cost), purple),
@@ -980,61 +1155,69 @@ class _DashboardState extends State<Dashboard> {
         ),
         ('Proventos · 12M', money(dividends), amber),
       ]),
-      heading('Evolução patrimonial'),
-      surface(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (selected != null)
-              Text('${selected.key} · ${money(selected.value)}'),
-            const SizedBox(height: 14),
-            if (history.length < 2)
-              const Text(
-                'O gráfico aparece após registros em dois dias diferentes.',
-              )
-            else
-              SizedBox(
-                height: 145,
-                child: LineChart(
-                  LineChartData(
-                    minY: 0,
-                    lineTouchData: LineTouchData(
-                      touchCallback: (event, response) {
-                        final index =
-                            response?.lineBarSpots?.firstOrNull?.spotIndex;
-                        if (event.isInterestedForInteractions &&
-                            index != null) {
-                          setState(() => selectedSnapshot = history[index].key);
-                        }
-                      },
-                      handleBuiltInTouches: false,
-                    ),
-                    titlesData: const FlTitlesData(show: false),
-                    borderData: FlBorderData(show: false),
-                    gridData: const FlGridData(drawVerticalLine: false),
-                    lineBarsData: [
-                      LineChartBarData(
-                        color: mint,
-                        barWidth: 3,
-                        spots: List.generate(
-                          history.length,
-                          (i) =>
-                              FlSpot(i.toDouble(), history[i].value.toDouble()),
-                        ),
-                        dotData: const FlDotData(show: false),
-                        belowBarData: BarAreaData(
-                          show: true,
-                          color: mint.withValues(alpha: .14),
-                        ),
+      if (broker == null) ...[
+        heading('Evolução patrimonial'),
+        surface(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (selected != null)
+                Text('${selected.key} · ${money(selected.value)}'),
+              const SizedBox(height: 14),
+              if (history.length < 2)
+                const Text(
+                  'O gráfico aparece após registros em dois dias diferentes.',
+                )
+              else
+                SizedBox(
+                  height: 145,
+                  child: LineChart(
+                    LineChartData(
+                      minY: 0,
+                      lineTouchData: LineTouchData(
+                        touchCallback: (event, response) {
+                          final index =
+                              response?.lineBarSpots?.firstOrNull?.spotIndex;
+                          if (event.isInterestedForInteractions &&
+                              index != null) {
+                            setState(
+                              () => selectedSnapshot = history[index].key,
+                            );
+                          }
+                        },
+                        handleBuiltInTouches: false,
                       ),
-                    ],
+                      titlesData: const FlTitlesData(show: false),
+                      borderData: FlBorderData(show: false),
+                      gridData: const FlGridData(drawVerticalLine: false),
+                      lineBarsData: [
+                        LineChartBarData(
+                          color: mint,
+                          barWidth: 3,
+                          spots: List.generate(
+                            history.length,
+                            (i) => FlSpot(
+                              i.toDouble(),
+                              history[i].value.toDouble(),
+                            ),
+                          ),
+                          dotData: const FlDotData(show: false),
+                          belowBarData: BarAreaData(
+                            show: true,
+                            color: mint.withValues(alpha: .14),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
+      ],
+      heading(
+        broker == null ? 'Alocação atual e alvo' : 'Alocação na corretora',
       ),
-      heading('Alocação atual e alvo'),
       surface(
         Column(
           children: [
@@ -1056,10 +1239,10 @@ class _DashboardState extends State<Dashboard> {
                       },
                     ),
                     sections: List.generate(
-                      4,
+                      amounts.length,
                       (i) => PieChartSectionData(
                         value: amounts[i].toDouble(),
-                        color: palette[i],
+                        color: positionColors[i],
                         radius: pieIndex == i ? 30 : 23,
                         showTitle: false,
                       ),
@@ -1067,23 +1250,24 @@ class _DashboardState extends State<Dashboard> {
                   ),
                 ),
               ),
-            for (var i = 0; i < 4; i++)
+            for (var i = 0; i < amounts.length; i++)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(
                   children: [
-                    Icon(Icons.circle, color: palette[i], size: 9),
+                    Icon(Icons.circle, color: positionColors[i], size: 9),
                     const SizedBox(width: 9),
                     Expanded(
                       child: Text(
-                        classes[i],
+                        positionClasses[i],
                         style: TextStyle(
                           fontWeight: pieIndex == i ? FontWeight.bold : null,
                         ),
                       ),
                     ),
                     Text(
-                      '${pct(total == 0 ? 0 : amounts[i] * 100 / total)} / ${pct(ledger.targets[i])}',
+                      '${pct(total == 0 ? 0 : amounts[i] * 100 / total)}'
+                      '${broker == null && i < classes.length ? ' / ${pct(ledger.targets[i])}' : ''}',
                     ),
                   ],
                 ),
@@ -1091,16 +1275,30 @@ class _DashboardState extends State<Dashboard> {
           ],
         ),
       ),
-      heading(
-        'Posições',
-        TextButton(
-          onPressed: () => editAsset(),
-          child: const Text('Novo ativo'),
-        ),
-      ),
-      if (ledger.rows('assets').isEmpty)
-        surface(const Text('Cadastre um ativo para registrar operações.')),
+      heading('Posições'),
       if (ledger.rows('assets').isNotEmpty)
+        DropdownButton<AssetType?>(
+          isExpanded: true,
+          value: portfolioType,
+          items: [
+            const DropdownMenuItem(
+              value: null,
+              child: Text('Todos os tipos de ativo'),
+            ),
+            for (final type in AssetType.values)
+              DropdownMenuItem(value: type, child: Text(type.label)),
+          ],
+          onChanged: (v) => setState(() => portfolioType = v),
+        ),
+      if (positions.isEmpty)
+        surface(
+          Text(
+            ledger.rows('assets').isEmpty
+                ? 'Cadastre um ativo para registrar operações em qualquer corretora.'
+                : 'Nenhuma posição aberta com esses filtros. Abra a ficha de um ativo para lançar uma operação.',
+          ),
+        ),
+      if (positions.isNotEmpty)
         surface(
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -1109,7 +1307,7 @@ class _DashboardState extends State<Dashboard> {
               columns: [
                 for (final title in [
                   'Ticker',
-                  'Classe',
+                  'Tipo',
                   'Qtd.',
                   'PM',
                   'Cotação',
@@ -1134,8 +1332,8 @@ class _DashboardState extends State<Dashboard> {
                           child: Text(p['ticker']),
                         ),
                       ),
-                      DataCell(Text(classes[p['group']])),
-                      DataCell(Text('${p['quantity']}')),
+                      DataCell(Text(AssetType.of(p).label)),
+                      DataCell(Text(units(p['quantity']))),
                       DataCell(Text(money(p['cost'] / p['quantity']))),
                       DataCell(Text(money(p['price']))),
                       DataCell(
@@ -1193,7 +1391,8 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<void> assetDetail(RowData a) async {
-    final result = await showModalBottomSheet<String>(
+    final institutions = ledger.brokers;
+    final result = await showModalBottomSheet<Object>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1210,17 +1409,53 @@ class _DashboardState extends State<Dashboard> {
                   child: const Text('Editar'),
                 ),
               ),
+              Text(
+                [AssetType.of(a).label, ?a['name'], ?a['segment']].join(' · '),
+                style: const TextStyle(color: muted),
+              ),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 17,
-                runSpacing: 12,
+                runSpacing: 10,
                 children: [
-                  stat('DY', pct(a['dy'])),
-                  stat('P/L', number(a['pe'])),
-                  stat('P/VP', number(a['pb'])),
-                  stat('ROE', pct(a['roe'])),
-                  stat('Dívida líquida/EBITDA', number(a['debt'])),
+                  stat('Valor unitário', money(a['price'])),
+                  if (a['issuer'] != null) stat('Emissor', a['issuer']),
+                  if (a['rate'] != null) stat('Taxa contratada', a['rate']),
+                  if (a['maturity'] != null) stat('Vencimento', a['maturity']),
+                  if (a['marketCap'] is num)
+                    stat('Valor de mercado', money(a['marketCap'] * 100)),
+                  if (a['revenue'] is num)
+                    stat('Receita', money(a['revenue'] * 100)),
+                  if (a['netMargin'] is num)
+                    stat('Margem líquida', pct(a['netMargin'])),
                 ],
               ),
+              for (final institution in institutions.entries)
+                for (final p
+                    in ledger
+                        .positions(broker: institution.key)
+                        .where((p) => p['ticker'] == a['ticker']))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(institution.value),
+                    subtitle: Text(
+                      '${units(p['quantity'])} un. · PM ${money(p['cost'] / p['quantity'])}',
+                    ),
+                    trailing: Text(money(p['value'])),
+                  ),
+              if (AssetType.of(a).group > 0)
+                Wrap(
+                  spacing: 17,
+                  runSpacing: 12,
+                  children: [
+                    stat('DY', pct(a['dy'])),
+                    stat('P/L', number(a['pe'])),
+                    stat('P/VP', number(a['pb'])),
+                    stat('ROE', pct(a['roe'])),
+                    stat('Dívida líquida/EBITDA', number(a['debt'])),
+                  ],
+                ),
               heading(
                 'Operações',
                 IconButton(
@@ -1236,9 +1471,12 @@ class _DashboardState extends State<Dashboard> {
                       .where((o) => o['ticker'] == a['ticker']))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('${o['type']} · ${o['quantity']} un.'),
-                  subtitle: Text(o['date']),
+                  title: Text(
+                    '${o['type']} · ${units(quantityAtoms(o) / quantityScale)} un.',
+                  ),
+                  subtitle: Text('${o['date']} · ${brokerLabel(o)}'),
                   trailing: Text(money(o['price'])),
+                  onTap: () => Navigator.pop(context, o),
                 ),
               heading(
                 'Agenda de proventos',
@@ -1259,7 +1497,7 @@ class _DashboardState extends State<Dashboard> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(d['type']),
-                  subtitle: Text(d['date']),
+                  subtitle: Text('${d['date']} · ${brokerLabel(d)}'),
                   trailing: Text(money(d['amount'])),
                 ),
             ],
@@ -1275,26 +1513,61 @@ class _DashboardState extends State<Dashboard> {
         await addOperation(a['ticker']);
       case 'dividend':
         await addDividend(a['ticker']);
+      case final RowData operation:
+        await addOperation(a['ticker'], operation);
     }
   }
 
-  Future<void> addOperation(String ticker) async {
+  Future<void> addOperation(String ticker, [RowData? operation]) async {
     const types = ['Compra', 'Venda', 'Bonificação'];
+    RowData record(RowData values) => {
+      'ticker': ticker,
+      'type': types[values['type']],
+      'price': cents(values, 'price'),
+      'quantityAtoms': (values['quantity'] * quantityScale).round(),
+      'date': values['date'],
+      'broker': values['broker'],
+    };
     final result = await fields(
       context,
       'Operação · $ticker',
       [
-        const Input('type', 'Tipo', '0', options: types),
-        const Input(
+        Input(
+          'type',
+          'Tipo',
+          '${operation == null ? 0 : types.indexOf(operation['type'])}',
+          options: types,
+        ),
+        Input(
+          'broker',
+          'Corretora ou custodiante',
+          operation?['broker'] ??
+              (portfolioBroker == ''
+                  ? ''
+                  : ledger.brokers[portfolioBroker] ?? ''),
+          kind: Kind.text,
+          optional: true,
+        ),
+        Input(
           'quantity',
-          'Quantidade',
-          '1',
-          kind: Kind.integer,
-          min: 1,
+          'Quantidade · até 8 casas decimais',
+          operation == null
+              ? '1'
+              : units(quantityAtoms(operation) / quantityScale),
+          min: .00000001,
           max: 100000000,
         ),
-        const Input('price', 'Preço ou custo por unidade (R\$)', '0'),
-        Input('date', 'Data', dayKey(DateTime.now()), kind: Kind.date),
+        Input(
+          'price',
+          'Preço ou custo por unidade em reais (R\$)',
+          operation == null ? '0' : number(operation['price'] / 100),
+        ),
+        Input(
+          'date',
+          'Data',
+          operation?['date'] ?? dayKey(DateTime.now()),
+          kind: Kind.date,
+        ),
       ],
       validate: (v) {
         if ((v['date'] as String).compareTo(dayKey(DateTime.now())) > 0) {
@@ -1303,15 +1576,12 @@ class _DashboardState extends State<Dashboard> {
         if (v['type'] != 2 && cents(v, 'price') == 0) {
           return 'Informe um preço positivo.';
         }
+        final atoms = v['quantity'] * quantityScale as double;
+        if ((atoms - atoms.round()).abs() > .000001) {
+          return 'Use até oito casas decimais.';
+        }
         try {
-          ledger.positions(
-            extra: {
-              ...v,
-              'ticker': ticker,
-              'type': types[v['type']],
-              'price': cents(v, 'price'),
-            },
-          );
+          ledger.positions(extra: record(v), replacing: operation);
         } on StateError catch (error) {
           return error.message;
         }
@@ -1320,12 +1590,11 @@ class _DashboardState extends State<Dashboard> {
     );
     if (result != null) {
       await change(() {
-        ledger.rows('operations').add({
-          ...result,
-          'ticker': ticker,
-          'type': types[result['type']],
-          'price': cents(result, 'price'),
-        });
+        if (operation == null) {
+          ledger.rows('operations').add(record(result));
+        } else {
+          operation.addAll(record(result));
+        }
         snapshot();
       });
     }
@@ -1335,6 +1604,15 @@ class _DashboardState extends State<Dashboard> {
     const types = ['Dividendo', 'JCP', 'Rendimento'];
     final result = await fields(context, 'Provento · $ticker', [
       const Input('type', 'Tipo', '0', options: types),
+      Input(
+        'broker',
+        'Corretora ou custodiante',
+        portfolioBroker == null || portfolioBroker == ''
+            ? ''
+            : ledger.brokers[portfolioBroker] ?? '',
+        kind: Kind.text,
+        optional: true,
+      ),
       const Input('amount', 'Valor total (R\$)', '', min: .01),
       Input(
         'date',
@@ -1418,15 +1696,17 @@ class _DashboardState extends State<Dashboard> {
   ];
 }
 
-Widget surface(Widget child) => Container(
-  margin: const EdgeInsets.only(bottom: 10),
-  padding: const EdgeInsets.all(15),
-  decoration: BoxDecoration(
+Widget surface(Widget child) => Padding(
+  padding: const EdgeInsets.only(bottom: 10),
+  child: Material(
     color: panel,
-    borderRadius: BorderRadius.circular(21),
-    border: Border.all(color: const Color(0xff283339)),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(21),
+      side: const BorderSide(color: Color(0xff283339)),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Padding(padding: const EdgeInsets.all(15), child: child),
   ),
-  child: child,
 );
 
 Widget hero(String title, String subtitle, IconData icon, {String? value}) =>
@@ -1599,7 +1879,7 @@ class Input {
           : 'Use uma data válida no formato AAAA-MM-DD.';
     }
     if (kind == Kind.ticker) {
-      return RegExp(r'^[A-Z][A-Z0-9]{2,13}$').hasMatch(raw.toUpperCase())
+      return RegExp(r'^[A-Z0-9][A-Z0-9._-]{0,31}$').hasMatch(raw.toUpperCase())
           ? null
           : 'Informe um ticker válido.';
     }
