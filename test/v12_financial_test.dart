@@ -215,4 +215,22 @@ void main() {
     expect(find.textContaining('após o aporte simulado.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('Perfil configurado abre backup e edição dos critérios', (
+    tester,
+  ) async {
+    await initializeDateFormatting('pt_BR');
+    final ledger = Ledger.empty();
+    ledger.data['configured'] = true;
+    await tester.pumpWidget(Rumo(initial: ledger));
+    await tester.tap(find.text('Perfil'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Critérios do Radar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nota mínima de 1 a 5'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Backup e importação'));
+    await tester.pumpAndSettle();
+    expect(find.text('Restaurar backup JSON'), findsOneWidget);
+  });
 }

@@ -2204,6 +2204,22 @@ class _DashboardState extends State<Dashboard> {
         children: [
           ListTile(
             contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.folder_copy_outlined, color: mint),
+            title: const Text('Backup e importação'),
+            subtitle: const Text('JSON, relatórios CSV e extrato B3'),
+            onTap: syncing ? null : openDataTools,
+            trailing: const Icon(Icons.chevron_right),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.rule, color: mint),
+            title: const Text('Critérios do Radar'),
+            subtitle: const Text('Cinco critérios e nota mínima'),
+            onTap: configureQuality,
+            trailing: const Icon(Icons.chevron_right),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.tune, color: mint),
             title: const Text('Editar perfil e metas'),
             onTap: setup,
