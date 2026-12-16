@@ -77,3 +77,9 @@ O painel patrimonial se inspira no [Investidor10](https://investidor10.com.br/am
 - Para ativos do exterior, a ficha permite registrar a operação e a cotação em USD. Informe a taxa da operação ou consulte a PTAX de venda da data. A variação em USD aparece quando a cotação atual e o custo histórico na moeda estão disponíveis.
 
 Veja o [plano de migração SQLite](docs/migracao-v1.2.0.md) e a [bateria de QA](docs/qa-v1.2.0.md).
+
+## Atualizar pelo aplicativo
+
+A partir da v1.2.1, abra **Perfil → Atualizações**. A opção também aparece na primeira tela, antes de configurar o perfil. O app consulta a release estável do GitHub e baixa o APK em cache. Ele verifica o tamanho, o SHA-256, o identificador do aplicativo, o código da versão e a assinatura antes de abrir o instalador.
+
+Na primeira atualização pelo app, o Android pode solicitar a autorização para instalar a partir do Rumo Financeiro. Volte ao app e toque em **Instalar atualização** para confirmar a instalação no Android. A atualização usa o mesmo aplicativo e a mesma assinatura, preservando o banco SQLite. Mantenha instalada a versão atual até concluir a atualização.

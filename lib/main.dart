@@ -11,6 +11,7 @@ import 'asset_types.dart';
 import 'data.dart';
 import 'engine.dart';
 import 'local_store.dart';
+import 'update_page.dart';
 import 'backup_service.dart';
 import 'b3_import_parser.dart';
 import 'b3_reconciler.dart';
@@ -232,6 +233,11 @@ class _DashboardState extends State<Dashboard> {
     ),
   );
 
+  Future<void> openUpdates() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(builder: (_) => const UpdatePage()),
+  );
+
   void snapshot() {
     ledger.snapshots[dayKey(DateTime.now())] = ledger.allocation().reduce(
       (a, b) => a + b,
@@ -375,6 +381,10 @@ class _DashboardState extends State<Dashboard> {
               TextButton(
                 onPressed: openDataTools,
                 child: const Text('Restaurar backup ou importar'),
+              ),
+              TextButton(
+                onPressed: openUpdates,
+                child: const Text('Atualizações'),
               ),
               const SizedBox(height: 16),
               const Center(
@@ -2202,6 +2212,14 @@ class _DashboardState extends State<Dashboard> {
     surface(
       Column(
         children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.system_update_outlined, color: mint),
+            title: const Text('Atualizações'),
+            subtitle: const Text('Buscar e instalar novas versões'),
+            onTap: openUpdates,
+            trailing: const Icon(Icons.chevron_right),
+          ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.folder_copy_outlined, color: mint),
