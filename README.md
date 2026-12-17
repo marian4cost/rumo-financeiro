@@ -83,3 +83,11 @@ Veja o [plano de migração SQLite](docs/migracao-v1.2.0.md) e a [bateria de QA]
 A partir da v1.2.1, abra **Perfil → Atualizações**. A opção também aparece na primeira tela, antes de configurar o perfil. O app consulta a release estável do GitHub e baixa o APK em cache. Ele verifica o tamanho, o SHA-256, o identificador do aplicativo, o código da versão e a assinatura antes de abrir o instalador.
 
 Na primeira atualização pelo app, o Android pode solicitar a autorização para instalar a partir do Rumo Financeiro. Volte ao app e toque em **Instalar atualização** para confirmar a instalação no Android. A atualização usa o mesmo aplicativo e a mesma assinatura, preservando o banco SQLite. Mantenha instalada a versão atual até concluir a atualização.
+
+## Banco Inter
+
+Em **Carteira → Banco Inter**, importe primeiro a posição inicial. Use o informe em PDF com texto selecionável ou um CSV com colunas `Produto;Saldo;Data de referência`. Se o PDF estiver protegido, digite a senha do próprio documento quando o app pedir. A leitura de PDF usa o leitor local do Android 15 ou superior. O CSV é a alternativa para versões anteriores ou para documentos em imagem.
+
+Depois, selecione o mês e importe um extrato com movimentações. O CSV pode usar `Data;Tipo;Produto;Valor`. A prévia permite editar e desmarcar registros antes de confirmar. O acompanhamento mensal usa aplicações, aportes e compras de investimentos da data selecionada e calcula quanto falta para a meta de investimentos do orçamento. O informe anual fica como referência histórica, fora do patrimônio consolidado da carteira, para evitar dupla contagem.
+
+A bateria de [QA visual](docs/qa-visual.md) compara capturas de celular e tablet com os arquivos de referência.

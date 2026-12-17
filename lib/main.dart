@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -19,17 +20,22 @@ import 'exchange.dart';
 import 'local_documents.dart';
 import 'recommendation_explainer.dart';
 import 'market.dart';
+import 'inter_import.dart';
 
 part 'market_view.dart';
 part 'finance_tools.dart';
+part 'inter_page.dart';
+part 'rumo_visual.dart';
 
-const mint = Color(0xff79e4c2);
-const purple = Color(0xffaaa5ff);
-const amber = Color(0xffffc978);
-const pink = Color(0xffff829e);
-const bg = Color(0xff101519);
-const panel = Color(0xff1a2229);
-const muted = Color(0xffaebdbd);
+const mint = Color(0xffa2eac2);
+const purple = Color(0xffb5b2fa);
+const amber = Color(0xffffcc88);
+const pink = Color(0xffff94a4);
+const bg = Color(0xff0e1715);
+const panel = Color(0xff17231f);
+const muted = Color(0xffa4b6ae);
+const ink = Color(0xffedf6f0);
+const outline = Color(0xff2b3c35);
 const palette = [mint, purple, amber, Color(0xff82b8ff)];
 const fixedIndexers = [
   'CDI',
@@ -64,7 +70,8 @@ Future<void> main() async {
 }
 
 class Rumo extends StatelessWidget {
-  const Rumo({super.key, this.initial, this.store});
+  const Rumo({super.key, this.initial, this.store, this.initialMonth});
+  final DateTime? initialMonth;
   final Ledger? initial;
   final LocalStore? store;
 
@@ -72,34 +79,9 @@ class Rumo extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Rumo Financeiro',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      brightness: Brightness.dark,
-      useMaterial3: true,
-      scaffoldBackgroundColor: bg,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: mint,
-        brightness: Brightness.dark,
-      ).copyWith(primary: mint, secondary: purple, error: pink, surface: panel),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: bg,
-        surfaceTintColor: Colors.transparent,
-      ),
-      navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: panel,
-        indicatorColor: Color(0xff294940),
-        height: 66,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: bg,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-      ),
-    ),
+    theme: rumoTheme(),
     home: initial != null
-        ? Dashboard(ledger: initial!, store: store)
+        ? Dashboard(ledger: initial!, store: store, initialMonth: initialMonth)
         : const LocalHome(),
   );
 }
@@ -146,7 +128,13 @@ class _LocalHomeState extends State<LocalHome> {
 }
 
 class Dashboard extends StatefulWidget {
-  const Dashboard({super.key, required this.ledger, this.store});
+  const Dashboard({
+    super.key,
+    required this.ledger,
+    this.store,
+    this.initialMonth,
+  });
+  final DateTime? initialMonth;
   final Ledger ledger;
   final LocalStore? store;
   @override
@@ -156,7 +144,7 @@ class Dashboard extends StatefulWidget {
 class _DashboardState extends State<Dashboard> {
   late final Ledger ledger = widget.ledger;
   int tab = 0;
-  DateTime month = DateTime.now();
+  late DateTime month = widget.initialMonth ?? DateTime.now();
   bool hidden = false;
   String token = '';
   bool syncing = false;
@@ -229,6 +217,20 @@ class _DashboardState extends State<Dashboard> {
         ledger: ledger,
         month: keyMonth,
         replace: replaceLedger,
+      ),
+    ),
+  );
+
+  InterOverview interOverview(String month) => _interOverview(ledger, month);
+
+  Future<void> openInter() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => InterPage(
+        ledger: ledger,
+        initialMonth: keyMonth,
+        hideValues: hidden,
+        persist: (state) => change(() => state.write(ledger)),
       ),
     ),
   );
@@ -361,9 +363,7 @@ class _DashboardState extends State<Dashboard> {
           child: ListView(
             padding: const EdgeInsets.all(24),
             children: [
-              const SizedBox(height: 52),
-              const Icon(Icons.insights_rounded, color: mint, size: 54),
-              const SizedBox(height: 32),
+              const SizedBox(height: 48),
               hero(
                 'Rumo Financeiro',
                 'Planeje o mês, proteja suas reservas e compare oportunidades de aporte.',
@@ -408,7 +408,7 @@ class _DashboardState extends State<Dashboard> {
               width: 34,
               height: 34,
               decoration: BoxDecoration(
-                color: const Color(0xff254039),
+                color: const Color(0xff233e31),
                 borderRadius: BorderRadius.circular(11),
               ),
               child: const Icon(Icons.insights_rounded, color: mint, size: 21),
@@ -483,6 +483,16 @@ class _DashboardState extends State<Dashboard> {
                 Icons.person_outline,
               ][i],
             ),
+            selectedIcon: Icon(
+              [
+                Icons.account_balance_wallet_rounded,
+                Icons.radar_rounded,
+                Icons.donut_large_rounded,
+                Icons.query_stats_rounded,
+                Icons.person_rounded,
+              ][i],
+              color: mint,
+            ),
             label: titles[i],
           ),
         ),
@@ -490,29 +500,9 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 
-  Widget monthPicker() => Row(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-    children: [
-      IconButton(
-        tooltip: 'Mês anterior',
-        onPressed: () =>
-            setState(() => month = DateTime(month.year, month.month - 1)),
-        icon: const Icon(Icons.chevron_left),
-      ),
-      Row(
-        children: [
-          const Icon(Icons.calendar_today_outlined, size: 15, color: mint),
-          const SizedBox(width: 8),
-          Text(DateFormat('MMMM • yyyy', 'pt_BR').format(month)),
-        ],
-      ),
-      IconButton(
-        tooltip: 'Próximo mês',
-        onPressed: () =>
-            setState(() => month = DateTime(month.year, month.month + 1)),
-        icon: const Icon(Icons.chevron_right),
-      ),
-    ],
+  Widget monthPicker() => MonthControl(
+    date: month,
+    onChange: (date) => setState(() => month = date),
   );
 
   List<Widget> budgetView() {
@@ -522,7 +512,7 @@ class _DashboardState extends State<Dashboard> {
       monthPicker(),
       hero(
         'Orçamento do mês',
-        'Caixa para investimentos',
+        'Disponível para investir',
         Icons.account_balance_wallet_outlined,
         value: money(result.cash),
       ),
@@ -537,7 +527,6 @@ class _DashboardState extends State<Dashboard> {
         ),
         ('Meta de investimento', money(result.income * rule[2] / 100), purple),
       ]),
-      ...personalGoals(),
       heading(
         'Seu plano',
         TextButton(onPressed: editRule, child: const Text('Editar regra')),
@@ -565,6 +554,7 @@ class _DashboardState extends State<Dashboard> {
           }),
         ),
       ),
+      ...personalGoals(),
       heading(
         'Lançamentos',
         FilledButton.tonalIcon(
@@ -1599,6 +1589,11 @@ class _DashboardState extends State<Dashboard> {
           ),
         ],
       ),
+      InterShortcut(
+        status: interOverview(keyMonth),
+        hideValues: hidden,
+        onTap: openInter,
+      ),
       metrics([
         ('Patrimônio', money(total), mint),
         ('Valor investido', money(cost), purple),
@@ -1753,79 +1748,116 @@ class _DashboardState extends State<Dashboard> {
           ),
         ),
       if (positions.isNotEmpty)
-        surface(
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              columnSpacing: 22,
-              columns: [
-                for (final title in [
-                  'Ticker',
-                  'Tipo',
-                  'Qtd.',
-                  'PM',
-                  'Cotação',
-                  'Retorno',
-                  'Preço-teto',
-                  'Status',
-                  'Peso',
-                ])
-                  DataColumn(label: Text(title)),
-              ],
-              rows: [
-                for (final p in positions)
-                  DataRow(
-                    cells: [
-                      DataCell(
-                        TextButton(
-                          onPressed: () => assetDetail(
-                            ledger
-                                .rows('assets')
-                                .firstWhere((a) => a['ticker'] == p['ticker']),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 720) {
+              return Column(
+                children: [
+                  for (final position in positions)
+                    PositionCard(
+                      key: ValueKey<String>(position['ticker'] as String),
+                      position: position,
+                      total: total,
+                      formatValue: money,
+                      view: () => assetDetail(
+                        ledger
+                            .rows('assets')
+                            .firstWhere(
+                              (a) => a['ticker'] == position['ticker'],
+                            ),
+                      ),
+                      editCeiling: () => editCeiling(
+                        ledger
+                            .rows('assets')
+                            .firstWhere(
+                              (a) => a['ticker'] == position['ticker'],
+                            ),
+                      ),
+                    ),
+                ],
+              );
+            }
+            return surface(
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columnSpacing: 22,
+                  columns: [
+                    for (final title in [
+                      'Ticker',
+                      'Tipo',
+                      'Qtd.',
+                      'PM',
+                      'Cotação',
+                      'Retorno',
+                      'Preço-teto',
+                      'Status',
+                      'Peso',
+                    ])
+                      DataColumn(label: Text(title)),
+                  ],
+                  rows: [
+                    for (final p in positions)
+                      DataRow(
+                        cells: [
+                          DataCell(
+                            TextButton(
+                              onPressed: () => assetDetail(
+                                ledger
+                                    .rows('assets')
+                                    .firstWhere(
+                                      (a) => a['ticker'] == p['ticker'],
+                                    ),
+                              ),
+                              child: Text(p['ticker']),
+                            ),
                           ),
-                          child: Text(p['ticker']),
-                        ),
-                      ),
-                      DataCell(Text(AssetType.of(p).label)),
-                      DataCell(Text(units(p['quantity']))),
-                      DataCell(Text(money(p['cost'] / p['quantity']))),
-                      DataCell(Text(money(p['price']))),
-                      DataCell(
-                        Text(
-                          pct(
-                            p['cost'] == 0
-                                ? null
-                                : (p['value'] / p['cost'] - 1) * 100,
+                          DataCell(Text(AssetType.of(p).label)),
+                          DataCell(Text(units(p['quantity']))),
+                          DataCell(Text(money(p['cost'] / p['quantity']))),
+                          DataCell(Text(money(p['price']))),
+                          DataCell(
+                            Text(
+                              pct(
+                                p['cost'] == 0
+                                    ? null
+                                    : (p['value'] / p['cost'] - 1) * 100,
+                              ),
+                            ),
                           ),
-                        ),
+                          DataCell(
+                            Text(ceiling(p) > 0 ? money(ceiling(p)) : 'Editar'),
+                            showEditIcon: true,
+                            onTap: () => editAsset(
+                              ledger
+                                  .rows('assets')
+                                  .firstWhere(
+                                    (a) => a['ticker'] == p['ticker'],
+                                  ),
+                              true,
+                            ),
+                          ),
+                          DataCell(
+                            Text(
+                              ceiling(p) == 0
+                                  ? '—'
+                                  : p['price'] < ceiling(p)
+                                  ? 'Abaixo'
+                                  : 'No/acima',
+                            ),
+                          ),
+                          DataCell(
+                            Text(
+                              pct(total == 0 ? 0 : p['value'] / total * 100),
+                            ),
+                          ),
+                        ],
                       ),
-                      DataCell(
-                        Text(ceiling(p) > 0 ? money(ceiling(p)) : 'Editar'),
-                        showEditIcon: true,
-                        onTap: () => editAsset(
-                          ledger
-                              .rows('assets')
-                              .firstWhere((a) => a['ticker'] == p['ticker']),
-                          true,
-                        ),
-                      ),
-                      DataCell(
-                        Text(
-                          ceiling(p) == 0
-                              ? '—'
-                              : p['price'] < ceiling(p)
-                              ? 'Abaixo'
-                              : 'No/acima',
-                        ),
-                      ),
-                      DataCell(
-                        Text(pct(total == 0 ? 0 : p['value'] / total * 100)),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       if (ledger.rows('assets').isNotEmpty) ...[
         heading('Ficha dos ativos'),
@@ -2289,61 +2321,6 @@ class _DashboardState extends State<Dashboard> {
   ];
 }
 
-Widget surface(Widget child) => Padding(
-  padding: const EdgeInsets.only(bottom: 10),
-  child: Material(
-    color: panel,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(21),
-      side: const BorderSide(color: Color(0xff283339)),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Padding(padding: const EdgeInsets.all(15), child: child),
-  ),
-);
-
-Widget hero(String title, String subtitle, IconData icon, {String? value}) =>
-    Container(
-      padding: const EdgeInsets.all(21),
-      width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(25),
-        gradient: const LinearGradient(
-          colors: [Color(0xff20433f), Color(0xff2b2940)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: mint, size: 24),
-          const SizedBox(height: 15),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -.7,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(subtitle, style: const TextStyle(color: muted)),
-          if (value != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 29,
-                color: mint,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-
 Widget heading(String text, [Widget? action]) => Padding(
   padding: const EdgeInsets.only(top: 13, bottom: 8),
   child: Row(
@@ -2368,48 +2345,6 @@ Widget stat(String label, String value) => Column(
   ],
 );
 
-Widget metrics(List<(String, String, Color)> items) => LayoutBuilder(
-  builder: (context, box) {
-    final cols = box.maxWidth > 690 ? 4 : 2;
-    final width = (box.maxWidth - (cols - 1) * 10) / cols;
-    return Wrap(
-      spacing: 10,
-      children: [
-        for (final item in items)
-          SizedBox(
-            width: width,
-            child: surface(
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.$1,
-                    style: const TextStyle(color: muted, fontSize: 12),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 5),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      item.$2,
-                      style: TextStyle(
-                        color: item.$3,
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    );
-  },
-);
-
 Widget progress(String title, String value, double fraction, Color color) =>
     Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2423,7 +2358,7 @@ Widget progress(String title, String value, double fraction, Color color) =>
           color: color,
           minHeight: 6,
           borderRadius: BorderRadius.circular(9),
-          backgroundColor: const Color(0xff35434a),
+          backgroundColor: outline,
         ),
       ],
     );

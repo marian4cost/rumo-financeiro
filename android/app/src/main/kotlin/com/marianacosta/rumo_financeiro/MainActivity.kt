@@ -16,6 +16,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        InterPdfChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
         AppUpdateChannel(this).register(flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rumo/documents")
             .setMethodCallHandler { call, result ->
