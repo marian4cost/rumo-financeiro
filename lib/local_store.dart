@@ -12,8 +12,9 @@ import 'data.dart';
 /// The v1.1 source remains intact. The initialization marker and every migrated
 /// row are committed together so a failed or interrupted startup can retry.
 class LocalStore {
-  LocalStore._(this.database);
+  LocalStore._(this.database, this._legacy);
   final Database database;
+  final File _legacy;
   Future<void> _pending = Future.value();
 
   static const tables = {
@@ -49,7 +50,8 @@ class LocalStore {
         },
       ),
     );
-    final store = LocalStore._(db);
+    final legacy = File(p.join(dir.path, 'financas-v1.json'));
+    final store = LocalStore._(db, legacy);
     try {
       await db.transaction((tx) async {
         if ((await tx.query(
@@ -59,7 +61,6 @@ class LocalStore {
         )).isNotEmpty) {
           return;
         }
-        final legacy = File(p.join(dir.path, 'financas-v1.json'));
         final data = await legacy.exists()
             ? BackupService.validateLedger(
                 jsonDecode(await legacy.readAsString()),
@@ -128,6 +129,17 @@ class LocalStore {
       }
     }
     await batch.commit(noResult: true);
+  }
+
+  Future<void> reset() {
+    final next = _pending.then((_) async {
+      // The old JSON file must not be kept as a second copy after a reset.
+      if (await _legacy.exists()) await _legacy.delete();
+      await database.execute('PRAGMA secure_delete = ON');
+      await database.transaction((tx) => _write(tx, Ledger.empty().data));
+    });
+    _pending = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
   }
 
   Future<void> close() async {

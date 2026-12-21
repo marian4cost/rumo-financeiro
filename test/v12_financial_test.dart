@@ -194,41 +194,33 @@ void main() {
     expect(restored, isTrue);
   });
 
-  testWidgets('explica o caixa no Radar e mostra o formulário de metas', (
+  testWidgets('reservas explicam a meta e abrem o formulário de metas', (
     tester,
   ) async {
     await initializeDateFormatting('pt_BR');
     final ledger = Ledger.empty();
+    ledger.profile.addAll({'income': 500000, 'essential': 220000});
     await tester.pumpWidget(Rumo(initial: ledger));
-    await tester.tap(find.text('Explorar demonstração'));
+    await tester.tap(find.text('Reservas'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Nova meta'), 140);
+    expect(find.textContaining('para 6 meses'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Nova meta'),
+      140,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Nova meta'));
     await tester.pumpAndSettle();
     expect(find.text('Percentual da renda base'), findsOneWidget);
-    await tester.tap(find.text('Cancelar'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Radar'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Por que esta sugestão?'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('após o aporte simulado.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('Perfil configurado abre backup e edição dos critérios', (
-    tester,
-  ) async {
+
+  testWidgets('configurações abrem atualização e backup', (tester) async {
     await initializeDateFormatting('pt_BR');
-    final ledger = Ledger.empty();
-    ledger.data['configured'] = true;
-    await tester.pumpWidget(Rumo(initial: ledger));
-    await tester.tap(find.text('Perfil'));
+    await tester.pumpWidget(Rumo(initial: Ledger.empty()));
+    await tester.tap(find.byTooltip('Configurações'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Critérios do Radar'));
-    await tester.pumpAndSettle();
-    expect(find.text('Nota mínima de 1 a 5'), findsOneWidget);
-    await tester.tap(find.text('Cancelar'));
-    await tester.pumpAndSettle();
+    expect(find.text('Atualizações'), findsOneWidget);
     await tester.tap(find.text('Backup e importação'));
     await tester.pumpAndSettle();
     expect(find.text('Restaurar backup JSON'), findsOneWidget);

@@ -6,6 +6,24 @@ import 'engine.dart';
 typedef RowData = Map<String, dynamic>;
 const classes = ['Renda fixa / reservas', 'Ações BR', 'FIIs', 'Exterior'];
 const buckets = ['Essenciais', 'Desejos', 'Investimentos'];
+const budgetCategories = <String, (String, int)>{
+  'fixed': ('Contas fixas', 0),
+  'food': ('Alimentação', 0),
+  'fun': ('Diversão', 1),
+  'subscriptions': ('Assinaturas', 1),
+  'other': ('Outras', 1),
+  'investments': ('Investimentos', 2),
+  'reserves': ('Reservas', 2),
+};
+const defaultCategoryRule = <String, num>{
+  'fixed': 30,
+  'food': 20,
+  'fun': 25,
+  'subscriptions': 5,
+  'other': 0,
+  'reserves': 10,
+  'investments': 10,
+};
 const objectives = [
   'Renda passiva',
   'Crescimento',
@@ -19,6 +37,7 @@ String dayKey(DateTime d) => d.toIso8601String().substring(0, 10);
 class Ledger {
   Ledger(this.data) {
     data.putIfAbsent('goals', () => <RowData>[]);
+    data.putIfAbsent('categoryRules', () => <String, dynamic>{});
   }
   factory Ledger.empty() => Ledger({
     'profile': <String, dynamic>{
@@ -35,6 +54,7 @@ class Ledger {
     },
     'configured': false,
     'rules': <String, dynamic>{},
+    'categoryRules': <String, dynamic>{},
     'transactions': [],
     'assets': [],
     'operations': [],
@@ -48,7 +68,63 @@ class Ledger {
   List<RowData> rows(String key) => (data[key] as List).cast<RowData>();
   RowData get snapshots => data['snapshots'];
   List<num> rule(String month) =>
-      ((data['rules'][month] ?? profile['budget']) as List).cast<num>();
+      ((_bucketRuleFromCategories(month) ??
+                  data['rules'][month] ??
+                  profile['budget'])
+              as List)
+          .cast<num>();
+  Map<String, num> categoryRule(String month) {
+    final override = (data['categoryRules'] as RowData)[month] as RowData?;
+    if (override != null) return override.cast<String, num>();
+    final legacy = ((data['rules'][month] ?? profile['budget']) as List)
+        .cast<num>();
+    final totals = List<num>.filled(3, 0);
+    for (final entry in budgetCategories.entries) {
+      totals[entry.value.$2] += defaultCategoryRule[entry.key]!;
+    }
+    return {
+      for (final entry in budgetCategories.entries)
+        entry.key:
+            legacy[entry.value.$2] *
+            defaultCategoryRule[entry.key]! /
+            totals[entry.value.$2],
+    };
+  }
+
+  List<num>? _bucketRuleFromCategories(String month) {
+    final overrides = data['categoryRules'] as RowData;
+    if (!overrides.containsKey(month)) return null;
+    final result = [0.0, 0.0, 0.0];
+    for (final entry in categoryRule(month).entries) {
+      result[budgetCategories[entry.key]!.$2] += entry.value;
+    }
+    return result;
+  }
+
+  ({Map<String, int> allocations, Map<String, int> spent}) categoryBudget(
+    String month,
+  ) {
+    final budget = this.budget(month);
+    final income = budget.income;
+    final rule = categoryRule(month);
+    final allocations = <String, int>{};
+    final spent = {for (final id in budgetCategories.keys) id: 0};
+    for (final id in budgetCategories.keys) {
+      allocations[id] = (income * rule[id]! / 100).floor();
+    }
+    final legacyFallback = <int, String>{};
+    for (final entry in budgetCategories.entries) {
+      legacyFallback.putIfAbsent(entry.value.$2, () => entry.key);
+    }
+    for (final (row, value, _) in monthlyTransactions(month)) {
+      final bucket = row['bucket'] as int;
+      if (bucket < 0) continue;
+      final category = row['category'] as String? ?? legacyFallback[bucket]!;
+      spent[category] = spent[category]! + value;
+    }
+    return (allocations: allocations, spent: spent);
+  }
+
   List<num> get targets => (profile['targets'] as List).cast<num>();
 
   Iterable<(RowData, int, int)> monthlyTransactions(String month) sync* {
@@ -78,11 +154,12 @@ class Ledger {
       }
     }
     final balance = income - spent.reduce((a, b) => a + b);
+    final effectiveRule = rule(month);
     final cash = max(
       0,
       min(
         balance - max(0, (profile['essential'] as int) - spent[0]),
-        (income * rule(month)[2] / 100).floor() - spent[2],
+        (income * effectiveRule[2] / 100).floor() - spent[2],
       ),
     );
     return (income: income, spent: spent, cash: cash.toInt(), balance: balance);

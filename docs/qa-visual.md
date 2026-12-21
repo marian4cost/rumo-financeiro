@@ -5,14 +5,15 @@ A bateria usa dados fictícios e uma data fixa. Compara a renderização das tel
 | Cenário | Tela e inspeção |
 | --- | --- |
 | Primeira abertura | Ordem das ações e legibilidade do botão de configuração. |
-| Orçamento | Leitura da moeda, indicadores, hierarquia e barras por categoria. |
-| Radar com privacidade | Valores mascarados, títulos, ações e navegação preservados. |
-| Carteira no celular | Patrimônio, corretoras, atalho do Inter e gráfico. |
+| Meu mês | Leitura da moeda, indicadores, hierarquia e barras por categoria. |
+| Reservas com privacidade | Valores mascarados, títulos, ações e navegação preservados. |
+| Carteira no celular | Patrimônio, corretoras, atalho do Inter e posições. |
 | Posição expandida | Dados da posição e comandos de ficha e preço-teto em largura móvel. |
 | Primeira importação do Inter | Tela estreita de 360 px com texto a 125%, incluindo ação principal. |
 | Aportes do Inter | Mês, progresso, quanto falta e acesso ao saldo histórico. |
 | Revisão da importação | Cabeçalhos, linha longa, caixas de seleção e confirmação. |
-| Carteira no tablet | Distribuição dos indicadores e dos gráficos a 840 px. |
+| Carteira no tablet | Distribuição dos indicadores e posições a 840 px. |
+| Meu mês, Reservas e Carteira no escuro | Paleta Areia e ameixa em resposta ao tema definido pelo sistema. |
 
 Para comparar com as referências versionadas em [test/goldens](../test/goldens/):
 

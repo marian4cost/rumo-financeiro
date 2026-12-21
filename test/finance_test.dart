@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:rumo_financeiro/data.dart';
@@ -104,18 +105,21 @@ void main() {
     expect((await store.load()).profile['income'], 250000);
   });
 
-  testWidgets('demonstração abre orçamento, radar e carteira', (tester) async {
+  testWidgets('primeira abertura tem exatamente as três abas', (tester) async {
     await initializeDateFormatting('pt_BR');
     await tester.pumpWidget(Rumo(initial: Ledger.empty()));
-    await tester.tap(find.text('Explorar demonstração'));
-    await tester.pumpAndSettle();
-    expect(find.text('Orçamento do mês'), findsOneWidget);
-    await tester.tap(find.text('Radar'));
-    await tester.pumpAndSettle();
-    expect(find.text('Radar de oportunidades'), findsOneWidget);
-    await tester.tap(find.text('Carteira'));
-    await tester.pumpAndSettle();
-    expect(find.text('Minha carteira'), findsOneWidget);
+    expect(find.text('Informar renda e custo de vida'), findsOneWidget);
+    for (final tab in ['Meu mês', 'Reservas', 'Carteira']) {
+      final destination = find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text(tab),
+      );
+      await tester.tap(destination);
+      await tester.pumpAndSettle();
+      expect(find.text(tab), findsWidgets);
+    }
+    expect(find.byType(NavigationDestination), findsNWidgets(3));
+    expect(find.text('Mercado'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

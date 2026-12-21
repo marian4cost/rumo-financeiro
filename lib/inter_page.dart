@@ -12,7 +12,8 @@ typedef InterOverview = ({
 InterOverview _interOverview(Ledger ledger, String month) {
   final inter = InterImport.read(ledger);
   final income = max(0, ledger.budget(month).income);
-  final target = (income * ledger.rule(month)[2] / 100).floor();
+  final target = (income * ledger.categoryRule(month)['investments']! / 100)
+      .floor();
   final contributed = inter
       .monthly(month)
       .fold<int>(0, (sum, row) => sum + row.cents);
@@ -49,7 +50,7 @@ class InterShortcut extends StatelessWidget {
             ? 'Importe a posição inicial e acompanhe os aportes do mês'
             : 'Aportes do mês ${hideValues ? '••••' : reais(status.contributed)} · falta ${hideValues ? '••••' : reais(status.remaining)}',
       ),
-      trailing: const Icon(Icons.chevron_right, color: muted),
+      trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
     ),
   );
@@ -246,7 +247,7 @@ class _InterPageState extends State<InterPage> {
                         heading('Posição inicial'),
                         const Text(
                           'Use o informe ou um CSV de posições para registrar os saldos declarados. Depois, importe as movimentações de cada mês.',
-                          style: TextStyle(color: muted, height: 1.4),
+                          style: TextStyle(height: 1.4),
                         ),
                         const SizedBox(height: 12),
                         action(
@@ -289,11 +290,7 @@ class _InterPageState extends State<InterPage> {
                       const SizedBox(height: 5),
                       const Text(
                         'Meta de investimento do orçamento. Só contam aportes importados no Inter neste mês.',
-                        style: TextStyle(
-                          color: muted,
-                          fontSize: 12,
-                          height: 1.45,
-                        ),
+                        style: TextStyle(fontSize: 12, height: 1.45),
                       ),
                       if (!initial) ...[
                         const SizedBox(height: 12),
@@ -326,7 +323,7 @@ class _InterPageState extends State<InterPage> {
                         for (final entry in positions) _entry(entry),
                         const Text(
                           'Saldos históricos do informe. Eles ficam como referência para evitar duplicidade com a carteira registrada no app.',
-                          style: TextStyle(color: muted, fontSize: 12),
+                          style: TextStyle(fontSize: 12),
                         ),
                         TextButton(
                           onPressed: busy
@@ -489,10 +486,7 @@ class _InterReviewPageState extends State<InterReviewPage> {
                     for (final warning in widget.parsed.warnings)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          warning,
-                          style: const TextStyle(color: muted),
-                        ),
+                        child: Text(warning),
                       ),
                   ],
                 ),
@@ -535,7 +529,7 @@ class _InterReviewPageState extends State<InterReviewPage> {
                           ),
                           Text(
                             [?rows[i].date, money(rows[i].cents)].join(' · '),
-                            style: const TextStyle(color: muted, fontSize: 12),
+                            style: const TextStyle(fontSize: 12),
                           ),
                         ],
                       ),

@@ -1,43 +1,47 @@
 part of 'main.dart';
 
-ThemeData rumoTheme() {
+ThemeData rumoTheme(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final background = Color(dark ? 0xff211b21 : 0xfff7f2eb);
   final colors =
       ColorScheme.fromSeed(
-        seedColor: mint,
-        brightness: Brightness.dark,
+        seedColor: const Color(0xff633b67),
+        brightness: brightness,
       ).copyWith(
-        primary: mint,
-        onPrimary: const Color(0xff10291e),
-        secondary: purple,
-        error: pink,
-        surface: panel,
-        onSurface: ink,
-        onSurfaceVariant: muted,
-        outline: outline,
-        secondaryContainer: const Color(0xff223d30),
-        onSecondaryContainer: mint,
+        primary: Color(dark ? 0xffe7b6d5 : 0xff633b67),
+        onPrimary: Color(dark ? 0xff321a30 : 0xffffffff),
+        primaryContainer: Color(dark ? 0xff483040 : 0xffeee3ef),
+        onPrimaryContainer: Color(dark ? 0xfff8eaf3 : 0xff332138),
+        secondaryContainer: Color(dark ? 0xff482f43 : 0xffeedeed),
+        onSecondaryContainer: Color(dark ? 0xfff8eaf3 : 0xff4a264e),
+        error: Color(dark ? 0xffffb3b8 : 0xff9e3345),
+        surface: Color(dark ? 0xff312430 : 0xffffffff),
+        onSurface: Color(dark ? 0xfff8eef5 : 0xff241c24),
+        onSurfaceVariant: Color(dark ? 0xffddc7d5 : 0xff60515e),
+        outline: Color(dark ? 0xff685064 : 0xffdeceda),
       );
   return ThemeData(
-    brightness: Brightness.dark,
     useMaterial3: true,
     fontFamily: 'Manrope',
-    scaffoldBackgroundColor: bg,
+    scaffoldBackgroundColor: background,
     colorScheme: colors,
-    appBarTheme: const AppBarTheme(
-      backgroundColor: bg,
+    appBarTheme: AppBarTheme(
+      backgroundColor: background,
       surfaceTintColor: Colors.transparent,
-      foregroundColor: ink,
+      foregroundColor: colors.onSurface,
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: panel,
+      backgroundColor: colors.surface,
       surfaceTintColor: Colors.transparent,
-      indicatorColor: const Color(0xff2a4839),
-      height: 69,
+      indicatorColor: colors.secondaryContainer,
+      height: 67,
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w700,
-          color: states.contains(WidgetState.selected) ? mint : muted,
+          color: states.contains(WidgetState.selected)
+              ? colors.primary
+              : colors.onSurfaceVariant,
         ),
       ),
     ),
@@ -48,13 +52,12 @@ ThemeData rumoTheme() {
         textStyle: const TextStyle(
           fontFamily: 'Manrope',
           fontWeight: FontWeight.w700,
-          letterSpacing: .05,
         ),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: bg,
+      fillColor: background,
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(13),
         borderSide: BorderSide.none,
@@ -63,121 +66,94 @@ ThemeData rumoTheme() {
   );
 }
 
-Widget surface(Widget child) => Padding(
-  padding: const EdgeInsets.only(bottom: 10),
-  child: Material(
-    color: panel,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(18),
-      side: const BorderSide(color: outline),
-    ),
-    clipBehavior: Clip.antiAlias,
-    child: Padding(padding: const EdgeInsets.all(15), child: child),
-  ),
+ColorScheme rumoColors(BuildContext context) => Theme.of(context).colorScheme;
+
+Color tone(BuildContext context, Color value) {
+  final colors = rumoColors(context);
+  final dark = colors.brightness == Brightness.dark;
+  return switch (value) {
+    mint => Color(dark ? 0xff9addbc : 0xff24644c),
+    pink => colors.error,
+    amber => Color(dark ? 0xffffcb91 : 0xff80501a),
+    purple => colors.primary,
+    muted => colors.onSurfaceVariant,
+    ink => colors.onSurface,
+    _ => value,
+  };
+}
+
+Widget surface(Widget child) => Builder(
+  builder: (context) {
+    final colors = rumoColors(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: colors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: colors.outline),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(padding: const EdgeInsets.all(15), child: child),
+      ),
+    );
+  },
 );
 
-Widget hero(
-  String title,
-  String subtitle,
-  IconData icon, {
-  String? value,
-}) => Container(
-  width: double.infinity,
-  decoration: BoxDecoration(
-    borderRadius: BorderRadius.circular(23),
-    gradient: const LinearGradient(
-      colors: [Color(0xff254437), Color(0xff18302a), Color(0xff162622)],
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-    ),
-    border: Border.all(color: const Color(0xff38584a)),
-  ),
-  child: ClipRRect(
-    borderRadius: BorderRadius.circular(23),
-    child: Stack(
-      children: [
-        Positioned.fill(child: CustomPaint(painter: const _ContourPainter())),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(21, 19, 21, 21),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+Widget hero(String title, String subtitle, IconData icon, {String? value}) =>
+    Builder(
+      builder: (context) {
+        final colors = rumoColors(context);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.headlineMedium
+                  ?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -.8),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: colors.primaryContainer,
+                borderRadius: BorderRadius.circular(19),
+                border: Border.all(color: colors.outline),
+              ),
+              child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: value == null ? 27 : 22,
-                        height: 1.16,
-                        letterSpacing: -.65,
-                        fontVariations: const [FontVariation('wght', 790)],
-                        color: ink,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          subtitle,
+                          style: TextStyle(color: colors.onSurfaceVariant),
+                        ),
+                        if (value != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            value,
+                            style: TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                              color: colors.onPrimaryContainer,
+                              letterSpacing: -.8,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: mint.withValues(alpha: .10),
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(color: mint.withValues(alpha: .18)),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Icon(icon, color: mint, size: 20),
-                    ),
-                  ),
+                  const SizedBox(width: 8),
+                  Icon(icon, color: colors.primary, size: 22),
                 ],
               ),
-              SizedBox(height: value == null ? 6 : 16),
-              Text(
-                subtitle,
-                style: const TextStyle(
-                  color: Color(0xffc0d4c8),
-                  fontSize: 13,
-                  height: 1.35,
-                ),
-              ),
-              if (value != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 32,
-                    letterSpacing: -1.1,
-                    height: 1.1,
-                    color: mint,
-                    fontVariations: [FontVariation('wght', 800)],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    ),
-  ),
-);
-
-class _ContourPainter extends CustomPainter {
-  const _ContourPainter();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xff85bd9d).withValues(alpha: .16)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    final center = Offset(size.width - 5, size.height + 26);
-    for (var radius = 56.0; radius < 164; radius += 13) {
-      canvas.drawCircle(center, radius, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ContourPainter oldDelegate) => false;
-}
+            ),
+          ],
+        );
+      },
+    );
 
 class MonthControl extends StatelessWidget {
   const MonthControl({super.key, required this.date, required this.onChange});
@@ -188,9 +164,9 @@ class MonthControl extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 10),
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: panel,
+        color: rumoColors(context).surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: outline),
+        border: Border.all(color: rumoColors(context).outline),
       ),
       child: Row(
         children: [
@@ -203,9 +179,9 @@ class MonthControl extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(
+                Icon(
                   Icons.calendar_today_outlined,
-                  color: mint,
+                  color: rumoColors(context).primary,
                   size: 14,
                 ),
                 const SizedBox(width: 8),
@@ -249,13 +225,17 @@ Widget metrics(List<(String, String, Color)> items) => LayoutBuilder(
                     children: [
                       Padding(
                         padding: const EdgeInsets.only(top: 6, right: 7),
-                        child: Icon(Icons.circle, color: color, size: 6),
+                        child: Icon(
+                          Icons.circle,
+                          color: tone(context, color),
+                          size: 6,
+                        ),
                       ),
                       Expanded(
                         child: Text(
                           label,
-                          style: const TextStyle(
-                            color: muted,
+                          style: TextStyle(
+                            color: rumoColors(context).onSurfaceVariant,
                             fontSize: 11,
                             height: 1.3,
                           ),
@@ -267,7 +247,7 @@ Widget metrics(List<(String, String, Color)> items) => LayoutBuilder(
                   Text(
                     value,
                     style: TextStyle(
-                      color: ink,
+                      color: rumoColors(context).onSurface,
                       fontSize: 17,
                       letterSpacing: -.45,
                       fontVariations: const [FontVariation('wght', 800)],
@@ -314,11 +294,17 @@ class PositionCard extends StatelessWidget {
         ),
         subtitle: Text(
           AssetType.of(position).label,
-          style: const TextStyle(color: muted, fontSize: 12),
+          style: TextStyle(
+            color: rumoColors(context).onSurfaceVariant,
+            fontSize: 12,
+          ),
         ),
         trailing: Text(
           formatValue(value),
-          style: const TextStyle(color: ink, fontWeight: FontWeight.w800),
+          style: TextStyle(
+            color: rumoColors(context).onSurface,
+            fontWeight: FontWeight.w800,
+          ),
         ),
         children: [
           const Divider(),

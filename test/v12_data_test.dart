@@ -12,6 +12,52 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('redefine o SQLite, o legado e os metadados de importação', () async {
+    sqfliteFfiInit();
+    final directory = await Directory.systemTemp.createTemp('rumo_reset_');
+    addTearDown(() => directory.delete(recursive: true));
+    final legacy = File('${directory.path}/financas-v1.json');
+    await legacy.writeAsString(jsonEncode(_ledger().data));
+    final store = await LocalStore.openAt(
+      directory,
+      factory: databaseFactoryFfiNoIsolate,
+    );
+    try {
+      final populated = await store.load();
+      expect(populated.rows('operations'), isNotEmpty);
+      await store.reset();
+      expect(await legacy.exists(), isFalse);
+      expect((await store.load()).data, Ledger.empty().data);
+    } finally {
+      await store.close();
+    }
+  });
+
+  test('categorias mensais e despesas parceladas sobrevivem ao backup', () {
+    final ledger = _ledger();
+    ledger.data['categoryRules']['2026-12'] = {
+      ...defaultCategoryRule,
+      'fixed': 20,
+      'food': 30,
+    };
+    ledger.rows('transactions').add({
+      'title': 'Compras',
+      'bucket': 0,
+      'category': 'food',
+      'amount': 12001,
+      'date': '2026-12-01',
+      'parts': 2,
+    });
+    final restored = BackupService.decode(BackupService.encode(ledger));
+    expect(restored.categoryRule('2026-12')['food'], 30);
+    expect(restored.categoryBudget('2026-12').spent['food'], 6001);
+    expect(restored.categoryBudget('2027-01').spent['food'], 6000);
+    expect(
+      BackupService.fluxoCsv(restored, '2026-12'),
+      contains('Alimentação'),
+    );
+  });
+
   test(
     'migra a versão 1 no SQLite e reabre sem reler a fonte legada',
     () async {

@@ -118,6 +118,31 @@ class BackupService {
           ),
       'regras mensais',
     );
+    final categoryRules = data['categoryRules'] ?? <String, dynamic>{};
+    require(
+      categoryRules is RowData &&
+          categoryRules.entries.every(
+            (e) =>
+                date('${e.key}-01') &&
+                e.value is RowData &&
+                (e.value as RowData).length == budgetCategories.length &&
+                (e.value as RowData).keys.toSet().containsAll(
+                  budgetCategories.keys,
+                ) &&
+                (e.value as RowData).entries.every(
+                  (category) => scalar(category.value),
+                ) &&
+                ((e.value as RowData).values.cast<num>().fold<num>(
+                              0,
+                              (a, b) => a + b,
+                            ) -
+                            100)
+                        .abs() <
+                    .00001,
+          ),
+      'regras mensais por categoria',
+    );
+    data['categoryRules'] = categoryRules;
     final snapshots = data['snapshots'];
     require(
       snapshots is RowData &&
@@ -161,7 +186,11 @@ class BackupService {
                 date(row['date']) &&
                 integer(row['amount'], 1) &&
                 integer(row['bucket'], -1, 2) &&
-                integer(row['parts'], 0, 120),
+                integer(row['parts'], 0, 120) &&
+                (row['category'] == null ||
+                    (row['category'] is String &&
+                        budgetCategories[row['category']]?.$2 ==
+                            row['bucket'])),
           'operations' =>
             assets.contains(row['ticker']) &&
                 date(row['date']) &&
@@ -287,7 +316,9 @@ class BackupService {
         [
           month,
           row['title'],
-          row['bucket'] < 0 ? 'Receita' : buckets[row['bucket']],
+          row['bucket'] < 0
+              ? 'Receita'
+              : budgetCategories[row['category']]?.$1 ?? buckets[row['bucket']],
           _money(value),
           row['date'],
           row['parts'] == 0 ? 'Recorrente' : '${index + 1}/${row['parts']}',

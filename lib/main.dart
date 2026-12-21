@@ -31,11 +31,8 @@ const mint = Color(0xffa2eac2);
 const purple = Color(0xffb5b2fa);
 const amber = Color(0xffffcc88);
 const pink = Color(0xffff94a4);
-const bg = Color(0xff0e1715);
-const panel = Color(0xff17231f);
 const muted = Color(0xffa4b6ae);
 const ink = Color(0xffedf6f0);
-const outline = Color(0xff2b3c35);
 const palette = [mint, purple, amber, Color(0xff82b8ff)];
 const fixedIndexers = [
   'CDI',
@@ -70,18 +67,32 @@ Future<void> main() async {
 }
 
 class Rumo extends StatelessWidget {
-  const Rumo({super.key, this.initial, this.store, this.initialMonth});
+  const Rumo({
+    super.key,
+    this.initial,
+    this.store,
+    this.initialMonth,
+    this.quoteLoader,
+  });
   final DateTime? initialMonth;
   final Ledger? initial;
+  final Future<RowData> Function(String, String)? quoteLoader;
   final LocalStore? store;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Rumo Financeiro',
     debugShowCheckedModeBanner: false,
-    theme: rumoTheme(),
+    theme: rumoTheme(Brightness.light),
+    darkTheme: rumoTheme(Brightness.dark),
+    themeMode: ThemeMode.system,
     home: initial != null
-        ? Dashboard(ledger: initial!, store: store, initialMonth: initialMonth)
+        ? Dashboard(
+            ledger: initial!,
+            store: store,
+            initialMonth: initialMonth,
+            quoteLoader: quoteLoader,
+          )
         : const LocalHome(),
   );
 }
@@ -133,8 +144,10 @@ class Dashboard extends StatefulWidget {
     required this.ledger,
     this.store,
     this.initialMonth,
+    this.quoteLoader,
   });
   final DateTime? initialMonth;
+  final Future<RowData> Function(String, String)? quoteLoader;
   final Ledger ledger;
   final LocalStore? store;
   @override
@@ -188,7 +201,7 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<bool> replaceLedger(Ledger next) async {
-    if (!mounted || writing) return false;
+    if (!mounted || writing || syncing) return false;
     writing = true;
     try {
       await widget.store?.save(next);
@@ -247,178 +260,51 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<void> setup() async {
-    final result = await Navigator.push<RowData>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => Wizard(profile: profile, editing: ledger.configured),
+    final result = await fields(context, 'Renda e custo de vida', [
+      Input(
+        'income',
+        'Renda mensal líquida (R\$)',
+        number(profile['income'] / 100),
       ),
-    );
-    if (result == null || !mounted) return;
-    await change(() {
-      profile.addAll(result);
-      ledger.data['configured'] = true;
-      snapshot();
-    });
-  }
-
-  Future<void> enableDemo() async {
+      Input(
+        'essential',
+        'Custo de vida mensal (R\$)',
+        number(profile['essential'] / 100),
+      ),
+    ]);
+    if (result == null) return;
     await change(() {
       profile.addAll({
-        'income': 680000,
-        'essential': 320000,
-        'emergency': 1580000,
-        'opportunity': 260000,
-      });
-      ledger.addDemoAssets();
-      for (final (ticker, units, cost) in [
-        ('BBAS3', 120, 2510),
-        ('TAEE11', 60, 3500),
-        ('MXRF11', 380, 1010),
-        ('IVVB11', 14, 31200),
-      ]) {
-        ledger.rows('operations').add({
-          'ticker': ticker,
-          'quantity': units,
-          'price': cost,
-          'type': 'Compra',
-          'broker': ticker == 'BBAS3' || ticker == 'MXRF11'
-              ? 'Corretora Horizonte'
-              : 'Invest Banco',
-          'date': dayKey(DateTime(month.year, month.month - 4, 10)),
-        });
-      }
-      for (var i = 5; i >= 1; i--) {
-        ledger.snapshots[dayKey(DateTime(month.year, month.month - i, 15))] =
-            2350000 + (5 - i) * 90000;
-      }
-      ledger.rows('transactions').addAll([
-        {
-          'title': 'Moradia',
-          'amount': 185000,
-          'bucket': 0,
-          'date': '$keyMonth-01',
-          'parts': 0,
-        },
-        {
-          'title': 'Mercado',
-          'amount': 92000,
-          'bucket': 0,
-          'date': '$keyMonth-02',
-          'parts': 1,
-        },
-        {
-          'title': 'Lazer',
-          'amount': 49000,
-          'bucket': 1,
-          'date': '$keyMonth-03',
-          'parts': 1,
-        },
-      ]);
-      ledger.rows('dividends').add({
-        'ticker': 'TAEE11',
-        'amount': 7980,
-        'date': dayKey(DateTime.now()),
-        'type': 'JCP',
+        'income': cents(result, 'income'),
+        'essential': cents(result, 'essential'),
       });
       ledger.data['configured'] = true;
-      ledger.data['demo'] = true;
-      snapshot();
     });
   }
 
-  Future<void> leaveDemo() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sair da demonstração?'),
-        content: const Text(
-          'Todos os lançamentos deste ambiente de demonstração serão apagados.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Apagar demonstração'),
-          ),
-        ],
+  Future<void> openSettings() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: const Text('Configurações')),
+        body: ListView(padding: const EdgeInsets.all(20), children: settings()),
       ),
-    );
-    if (confirm != true) return;
-    await change(() {
-      ledger.data
-        ..clear()
-        ..addAll(Ledger.empty().data);
-      tab = 0;
-    });
-  }
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
-    if (!ledger.configured) {
-      return Scaffold(
-        body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(24),
-            children: [
-              const SizedBox(height: 48),
-              hero(
-                'Rumo Financeiro',
-                'Planeje o mês, proteja suas reservas e compare oportunidades de aporte.',
-                Icons.insights_rounded,
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: setup,
-                child: const Text('Configurar meu perfil'),
-              ),
-              TextButton(
-                onPressed: enableDemo,
-                child: const Text('Explorar demonstração'),
-              ),
-              TextButton(
-                onPressed: openDataTools,
-                child: const Text('Restaurar backup ou importar'),
-              ),
-              TextButton(
-                onPressed: openUpdates,
-                child: const Text('Atualizações'),
-              ),
-              const SizedBox(height: 16),
-              const Center(
-                child: Text(
-                  'Armazenado neste aparelho',
-                  style: TextStyle(color: muted),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    final titles = ['Orçamento', 'Radar', 'Carteira', 'Mercado', 'Perfil'];
+    const titles = ['Meu mês', 'Reservas', 'Carteira'];
+    const icons = [
+      Icons.calendar_today_outlined,
+      Icons.savings_outlined,
+      Icons.account_balance_wallet_outlined,
+    ];
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 18,
-        title: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: const Color(0xff233e31),
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: const Icon(Icons.insights_rounded, color: mint, size: 21),
-            ),
-            const SizedBox(width: 10),
-            const Text(
-              'Rumo Financeiro',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-            ),
-          ],
+        title: const Text(
+          'Rumo Financeiro',
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
           IconButton(
@@ -430,72 +316,47 @@ class _DashboardState extends State<Dashboard> {
                   : Icons.visibility_outlined,
             ),
           ),
+          IconButton(
+            tooltip: 'Configurações',
+            onPressed: openSettings,
+            icon: const Icon(Icons.settings_outlined),
+          ),
         ],
       ),
       body: SafeArea(
         top: false,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: tab == 3
-                ? MarketView(
-                    assets: ledger.rows('assets'),
-                    viewAsset: assetDetail,
-                    addAsset: (entry) => editAsset(null, false, entry),
-                    addManual: () => editAsset(),
-                    token: token,
-                  )
-                : ListView(
-                    key: ValueKey(tab),
-                    padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
-                    children: [
-                      if (demo)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 12),
-                          child: Text(
-                            'MODO DEMONSTRAÇÃO · Dados fictícios',
-                            style: TextStyle(color: amber, fontSize: 12),
-                          ),
-                        ),
-                      ...switch (tab) {
-                        0 => budgetView(),
-                        1 => radar(),
-                        2 => portfolio(),
-                        _ => settings(),
-                      },
-                    ],
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListView(
+              key: ValueKey(tab),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+              children: [
+                if (demo)
+                  Text(
+                    'Demonstração · Dados fictícios',
+                    style: TextStyle(color: tone(context, amber)),
                   ),
+                ...switch (tab) {
+                  0 => budgetView(),
+                  1 => reservesView(),
+                  _ => portfolio(),
+                },
+              ],
+            ),
           ),
         ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() => tab = i),
-        destinations: List.generate(
-          titles.length,
-          (i) => NavigationDestination(
-            icon: Icon(
-              [
-                Icons.account_balance_wallet_outlined,
-                Icons.radar,
-                Icons.donut_large,
-                Icons.query_stats,
-                Icons.person_outline,
-              ][i],
+        destinations: [
+          for (var index = 0; index < titles.length; index++)
+            NavigationDestination(
+              icon: Icon(icons[index]),
+              label: titles[index],
             ),
-            selectedIcon: Icon(
-              [
-                Icons.account_balance_wallet_rounded,
-                Icons.radar_rounded,
-                Icons.donut_large_rounded,
-                Icons.query_stats_rounded,
-                Icons.person_rounded,
-              ][i],
-              color: mint,
-            ),
-            label: titles[i],
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -507,54 +368,57 @@ class _DashboardState extends State<Dashboard> {
 
   List<Widget> budgetView() {
     final result = ledger.budget(keyMonth);
-    final rule = ledger.rule(keyMonth);
+    final rule = ledger.categoryRule(keyMonth);
+    final categories = ledger.categoryBudget(keyMonth);
     return [
-      monthPicker(),
       hero(
-        'Orçamento do mês',
-        'Disponível para investir',
-        Icons.account_balance_wallet_outlined,
-        value: money(result.cash),
+        'Meu mês',
+        'Saldo do mês',
+        Icons.calendar_today_outlined,
+        value: money(result.balance),
       ),
-      const SizedBox(height: 14),
+      const SizedBox(height: 10),
+      monthPicker(),
+      if (!ledger.configured)
+        FilledButton(
+          onPressed: setup,
+          child: const Text('Informar renda e custo de vida'),
+        ),
       metrics([
         ('Renda líquida', money(result.income), mint),
         ('Total gasto', money(result.spent.reduce((a, b) => a + b)), pink),
-        (
-          'Saldo restante',
-          money(result.balance),
-          result.balance < 0 ? pink : mint,
-        ),
-        ('Meta de investimento', money(result.income * rule[2] / 100), purple),
       ]),
       heading(
-        'Seu plano',
-        TextButton(onPressed: editRule, child: const Text('Editar regra')),
+        'Limites do mês',
+        TextButton(
+          onPressed: editRule,
+          child: const Text('Editar percentuais'),
+        ),
       ),
       surface(
         Column(
-          children: List.generate(3, (i) {
-            final limit = (result.income * rule[i] / 100).floor();
-            final used = result.spent[i];
-            final fraction = limit > 0 ? used / limit : (used == 0 ? 0.0 : 1.0);
-            final color = used > limit
-                ? pink
-                : fraction >= .85
-                ? amber
-                : palette[i];
-            return Padding(
-              padding: EdgeInsets.only(bottom: i == 2 ? 0 : 18),
-              child: progress(
-                buckets[i],
-                '${money(used)} / ${money(limit)} · ${limit == 0 && used > 0 ? 'Sem teto' : pct(fraction * 100)}',
-                fraction,
-                color,
+          children: [
+            for (final entry in budgetCategories.entries)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                child: progress(
+                  '${entry.value.$1} · ${pct(rule[entry.key])}',
+                  '${money(categories.spent[entry.key]!)} de ${money(categories.allocations[entry.key]!)}',
+                  categories.allocations[entry.key]! > 0
+                      ? categories.spent[entry.key]! /
+                            categories.allocations[entry.key]!
+                      : categories.spent[entry.key]! > 0
+                      ? 1
+                      : 0,
+                  categories.spent[entry.key]! >
+                          categories.allocations[entry.key]!
+                      ? pink
+                      : purple,
+                ),
               ),
-            );
-          }),
+          ],
         ),
       ),
-      ...personalGoals(),
       heading(
         'Lançamentos',
         FilledButton.tonalIcon(
@@ -609,6 +473,16 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<void> addTransaction([RowData? row]) async {
+    final categories = budgetCategories.keys.toList(growable: false);
+    final current = row == null || row['bucket'] == -1
+        ? 0
+        : categories.indexOf(
+                row['category'] ??
+                    categories.firstWhere(
+                      (key) => budgetCategories[key]!.$2 == row['bucket'],
+                    ),
+              ) +
+              1;
     final answer = await fields(
       context,
       row == null ? 'Novo lançamento' : 'Editar lançamento',
@@ -623,8 +497,11 @@ class _DashboardState extends State<Dashboard> {
         Input(
           'bucket',
           'Categoria',
-          (row == null ? 0 : row['bucket'] + 1).toString(),
-          options: ['Receita adicional', ...buckets],
+          '$current',
+          options: [
+            'Receita adicional',
+            for (final category in budgetCategories.values) category.$1,
+          ],
         ),
         Input(
           'date',
@@ -650,97 +527,57 @@ class _DashboardState extends State<Dashboard> {
       if (answer['remove'] == true) {
         ledger.rows('transactions').remove(row);
       } else {
+        final index = answer['bucket'] as int;
+        final category = index == 0 ? null : categories[index - 1];
         final next = {
           'title': answer['title'],
           'amount': cents(answer, 'amount'),
-          'bucket': answer['bucket'] - 1,
+          'bucket': category == null ? -1 : budgetCategories[category]!.$2,
+          'category': ?category,
           'date': answer['date'],
           'parts': answer['parts'],
         };
         if (row == null) {
           ledger.rows('transactions').add(next);
         } else {
-          row.addAll(next);
+          row
+            ..remove('category')
+            ..addAll(next);
         }
       }
     });
   }
 
   Future<void> editRule() async {
-    final values = ledger.rule(keyMonth);
+    final values = ledger.categoryRule(keyMonth);
     final result = await fields(
       context,
-      'Regra de $keyMonth',
+      'Percentuais de $keyMonth',
       [
-        for (var i = 0; i < 3; i++)
-          Input('$i', '${buckets[i]} (%)', number(values[i]), max: 100),
+        for (final entry in budgetCategories.entries)
+          Input(
+            entry.key,
+            '${entry.value.$1} (%)',
+            number(values[entry.key]),
+            max: 100,
+          ),
       ],
-      validate: (v) =>
-          sum(v, 3) ? null : 'Os três percentuais devem somar 100%.',
+      validate: (values) {
+        final total = values.values.cast<num>().fold<num>(0, (a, b) => a + b);
+        return (total - 100).abs() < .00001
+            ? null
+            : 'Os percentuais devem somar 100%.';
+      },
     );
     if (result != null) {
-      await change(
-        () => ledger.data['rules'][keyMonth] = List.generate(
-          3,
-          (i) => result['$i'],
-        ),
-      );
+      await change(() {
+        final rules = ledger.data.putIfAbsent(
+          'categoryRules',
+          () => <String, dynamic>{},
+        ) as RowData;
+        rules[keyMonth] = result;
+      });
     }
-  }
-
-  bool passesQuality(RowData asset) =>
-      (qualityScore(asset, qualityLabels(profile)) ?? 0) >=
-      (profile['qualityMin'] as int? ?? 3);
-
-  Widget radarExplanation(Plan result, int target, int saved) => surface(
-    ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      title: const Text('Por que esta sugestão?'),
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            [
-              'O orçamento deste mês liberou ${money(ledger.budget(keyMonth).cash)} para investir.',
-              'Separamos ${money(result.emergency)} para a emergência. Faltam ${money(RecommendationExplainer.emergencyGap(target, saved))} hoje e ${money(RecommendationExplainer.emergencyGap(target, saved + result.emergency))} após o aporte simulado.',
-              'A reserva de oportunidade recebe ${money(result.opportunity)} e as metas pessoais recebem ${money(result.goals)}.',
-              'A bolsa fica com ${money(result.free)}. Cada ficha explica preço-teto, queda recente e o espaço da classe na alocação.',
-            ].join('\n\n'),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Future<void> configureQuality() async {
-    final labels = qualityLabels(profile);
-    final result = await fields(
-      context,
-      'Critérios de qualidade',
-      [
-        for (var i = 0; i < 5; i++)
-          Input('$i', 'Critério ${i + 1}', labels[i], kind: Kind.text),
-        Input(
-          'minimum',
-          'Nota mínima de 1 a 5',
-          '${profile['qualityMin'] ?? 3}',
-          kind: Kind.integer,
-          min: 1,
-          max: 5,
-        ),
-      ],
-      validate: (values) =>
-          {for (var i = 0; i < 5; i++) (values['$i'] as String).toLowerCase()}
-                  .length ==
-              5
-          ? null
-          : 'Escreva cinco critérios distintos.',
-    );
-    if (result == null || !mounted) return;
-    await change(() {
-      profile['qualityLabels'] = [for (var i = 0; i < 5; i++) result['$i']];
-      profile['qualityMin'] = result['minimum'];
-    });
   }
 
   Future<void> reviewQuality(RowData asset) async {
@@ -801,7 +638,7 @@ class _DashboardState extends State<Dashboard> {
                   null => 'Sem previsão no ritmo atual',
                   0 => 'Meta alcançada',
                   final months => '$months mês(es) no ritmo atual',
-                }, style: const TextStyle(color: muted)),
+                }),
               ],
             ),
           ),
@@ -861,7 +698,7 @@ class _DashboardState extends State<Dashboard> {
   Plan get plan => recommend(
     available: ledger.budget(keyMonth).cash,
     emergencyBalance: ledger.emergencyBalance,
-    emergencyGoal: profile['essential'] * 6,
+    emergencyGoal: (profile['essential'] as int) * 6,
     opportunityBalance: profile['opportunity'],
     priority: (profile['priority'] as num).toDouble(),
     opportunityRate: (profile['rate'] as num).toDouble(),
@@ -870,38 +707,24 @@ class _DashboardState extends State<Dashboard> {
     targets: ledger.targets,
     holdings: ledger.allocation().take(classes.length).toList(),
     goalRequest: RecommendationExplainer.requestedForGoals(ledger),
-    quotes: ledger
-        .rows('assets')
-        .where(
-          (a) => AssetType.of(a).b3 && AssetType.of(a).group < classes.length,
-        )
-        .map(
-          (a) => quote(
-            a,
-            simulation: demo,
-            passesQuality: demo || passesQuality(a),
-          ),
-        )
-        .toList(),
+    quotes: const [],
   );
 
-  List<Widget> radar() {
+  List<Widget> reservesView() {
+    final emergency = ledger.emergencyBalance;
+    final opportunity = profile['opportunity'] as int;
+    final target = (profile['essential'] as int) * 6;
     final result = plan;
-    final target = profile['essential'] * 6 as int;
-    final saved = ledger.emergencyBalance;
-    final trigger = result.picks.where((p) => p.trigger).firstOrNull;
     return [
-      monthPicker(),
       hero(
-        'Radar de oportunidades',
-        'Saldo livre para aporte na bolsa',
-        Icons.radar,
-        value: money(result.free),
+        'Reservas',
+        'Total guardado',
+        Icons.savings_outlined,
+        value: money(emergency + opportunity),
       ),
-      radarExplanation(result, target, saved),
       heading(
-        'Prioridade das reservas',
-        TextButton(onPressed: editReserves, child: const Text('Ajustar')),
+        'Minhas reservas',
+        TextButton(onPressed: editReserves, child: const Text('Editar saldos')),
       ),
       surface(
         Column(
@@ -909,164 +732,122 @@ class _DashboardState extends State<Dashboard> {
           children: [
             progress(
               'Emergência',
-              '${money(saved)} / ${money(target)}',
-              target == 0 ? 1 : saved / target,
-              saved >= target ? mint : amber,
+              target == 0
+                  ? money(emergency)
+                  : '${money(emergency)} de ${money(target)}',
+              target == 0 ? 0 : emergency / target,
+              target > 0 && emergency >= target ? mint : purple,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Text(
-              'Aporte emergência ${money(result.emergency)} · oportunidade ${money(result.opportunity)}',
-              style: const TextStyle(color: muted),
+              target == 0
+                  ? 'Informe seu custo de vida para calcular a meta de 6 meses.'
+                  : emergency >= target
+                  ? 'Meta de 6 meses atingida'
+                  : 'Faltam ${money(target - emergency)} para 6 meses',
             ),
-            Text(
-              'Reserva de oportunidade ${money(profile['opportunity'])}',
-              style: const TextStyle(color: muted),
-            ),
-            Text(
-              'Saldo livre sem alocação ${money(result.unallocated)}',
-              style: const TextStyle(color: muted),
-            ),
+            if (target == 0)
+              TextButton(
+                onPressed: setup,
+                child: const Text('Informar custo de vida'),
+              ),
           ],
         ),
       ),
-      if (trigger != null)
+      surface(
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Oportunidade'),
+          subtitle: const Text('Saldo disponível'),
+          trailing: Text(money(opportunity)),
+        ),
+      ),
+      if (result.emergency > 0 || result.opportunity > 0)
         surface(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Reserva no planejamento do mês'),
             children: [
-              Text(
-                '${trigger.quote.ticker} • mais de 15% abaixo do teto',
-                style: const TextStyle(color: amber),
-              ),
-              if (result.opportunityUse > 0)
-                Text(
-                  'Uso parcial simulado da reserva em ${result.opportunityTicker}: ${money(result.opportunityUse)}.',
-                )
-              else
-                const Text(
-                  'A reserva segue disponível conforme a meta de emergência e o espaço na alocação.',
-                ),
+              Text('Emergência · ${money(result.emergency)}'),
+              Text('Oportunidade · ${money(result.opportunity)}'),
             ],
           ),
         ),
-      heading(
-        'Ativos acompanhados',
-        IconButton(
-          tooltip: 'Novo ativo',
-          onPressed: () => editAsset(),
-          icon: const Icon(Icons.add_circle_outline),
-        ),
-      ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: OutlinedButton.icon(
-          onPressed:
-              syncing || !ledger.rows('assets').any((a) => AssetType.of(a).b3)
-              ? null
-              : sync,
-          icon: const Icon(Icons.sync, size: 18),
-          label: Text(syncing ? 'Atualizando…' : 'Atualizar pela BRAPI'),
-        ),
-      ),
-      const SizedBox(height: 10),
-      const Text(
-        'Simulação baseada no perfil, preço-teto e dados disponíveis.',
-        style: TextStyle(color: muted),
-      ),
-      const SizedBox(height: 12),
-      if (result.picks.isEmpty)
-        surface(const Text('Adicione um ativo à lista para comparar.')),
-      for (final pick in result.picks) pickCard(pick),
+      ...personalGoals(),
     ];
   }
 
-  Widget pickCard(Pick p) {
-    final q = p.quote;
-    final a = ledger.rows('assets').firstWhere((a) => a['ticker'] == q.ticker);
-    final color = p.buy && p.units > 0 ? mint : amber;
-    final why = RecommendationExplainer.asset(p);
-    return surface(
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => assetDetail(a),
-                  child: Text(
-                    q.ticker,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              ),
-              pill(p.buy && p.units > 0 ? 'COMPRAR' : 'AGUARDAR', color),
-              IconButton(
-                tooltip: 'Editar ${q.ticker}',
-                onPressed: () => editAsset(a),
-                icon: const Icon(Icons.edit_outlined, size: 18),
-              ),
-            ],
-          ),
-          Text(
-            '${a['source']} · Score ${number(p.score)} / 100',
-            style: const TextStyle(color: muted),
-          ),
-          if (a['quotedAt'] != null)
+  Future<void> simulateSwap() async {
+    final holdings = ledger
+        .positions()
+        .where(
+          (asset) =>
+              (asset['price'] as int) > 0 && AssetType.of(asset).group != 0,
+        )
+        .toList();
+    if (holdings.length < 2) return;
+    final tickers = holdings.map((a) => a['ticker'] as String).toList();
+    final result = await fields(
+      context,
+      'Simular troca entre meus ativos',
+      [
+        Input('from', 'Reduzir posição', '0', options: tickers),
+        Input('to', 'Aumentar posição', '1', options: tickers),
+        Input('amount', 'Valor bruto da venda (R\$)', '', min: .01),
+      ],
+      validate: (values) {
+        if (values['from'] == values['to']) {
+          return 'Selecione dois ativos diferentes.';
+        }
+        if (cents(values, 'amount') > holdings[values['from']]['value']) {
+          return 'O valor excede sua posição neste ativo.';
+        }
+        return null;
+      },
+    );
+    if (result == null || !mounted) return;
+    final from = holdings[result['from']];
+    final to = holdings[result['to']];
+    final amount = cents(result, 'amount');
+    final fromPrice = from['price'] as int;
+    final toPrice = to['price'] as int;
+    final sellQuantity = AssetType.of(from).b3
+        ? amount ~/ fromPrice
+        : amount / fromPrice;
+    final proceeds = AssetType.of(from).b3
+        ? sellQuantity.toInt() * fromPrice
+        : amount;
+    final buyQuantity = AssetType.of(to).b3
+        ? proceeds ~/ toPrice
+        : proceeds / toPrice;
+    final applied = AssetType.of(to).b3
+        ? buyQuantity.toInt() * toPrice
+        : proceeds;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Resultado da simulação'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
-              'Referência ${a['quotedAt'].toString().substring(0, 10)}',
-              style: const TextStyle(color: muted, fontSize: 12),
+              '${from['ticker']} · Venda de ${units(sellQuantity)} un. · ${money(proceeds)}',
             ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 14,
-            runSpacing: 10,
-            children: [
-              stat('Cotação', money(q.price)),
-              stat('No mês', pct(q.month)),
-              stat('Preço-teto', q.ceiling > 0 ? money(q.ceiling) : '—'),
-              stat('Margem', pct(p.margin)),
-              stat('DY', pct(q.dy)),
-            ],
-          ),
-          if (p.units > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                '${money(p.amount)} · ${p.units} un.',
-                style: const TextStyle(
-                  color: mint,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+            Text(
+              '${to['ticker']} · Compra de ${units(buyQuantity)} un. · ${money(applied)}',
             ),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: const Text('Por que este ativo?'),
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  [
-                    if (!demo && !passesQuality(a))
-                      qualityScore(a, qualityLabels(profile)) == null
-                          ? 'Faça a revisão de fundamentos para liberar o ativo no Radar.'
-                          : 'A nota de fundamentos ficou abaixo do mínimo definido no Perfil.',
-                    if (q.ceiling > 0)
-                      'Distância do preço-teto: ${money(why.ceilingDifference)} · margem de segurança: ${pct(why.margin)}.'
-                    else
-                      'Informe um preço-teto para calcular a margem de segurança.',
-                    'Maior queda observada: ${pct(why.recentDrop)}.',
-                    'A classe está ${number(why.allocationGap)} ponto(s) percentual(is) abaixo da meta projetada.',
-                    if (p.units > 0)
-                      'O saldo e a alocação comportam ${p.units} unidade(s).',
-                  ].join('\n'),
-                ),
-              ),
-            ],
+            Text('Saldo da troca · ${money(proceeds - applied)}'),
+            const SizedBox(height: 12),
+            const Text(
+              'Estimativa pelas cotações cadastradas, sem taxas ou impostos.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Fechar'),
           ),
         ],
       ),
@@ -1077,10 +858,17 @@ class _DashboardState extends State<Dashboard> {
     setState(() => syncing = true);
     var count = 0;
     final errors = <String>[];
+    final owned = ledger.positions().map((p) => p['ticker']).toSet();
     for (final a
-        in ledger.rows('assets').where((a) => AssetType.of(a).b3).toList()) {
+        in ledger
+            .rows('assets')
+            .where((a) => owned.contains(a['ticker']) && AssetType.of(a).b3)
+            .toList()) {
       try {
-        final updated = await refreshQuote(a['ticker'], token);
+        final updated = await (widget.quoteLoader ?? refreshQuote)(
+          a['ticker'],
+          token,
+        );
         if (!mounted) return;
         final ok = await change(() {
           if (a['source'] == 'Simulação') {
@@ -1480,6 +1268,13 @@ class _DashboardState extends State<Dashboard> {
       if (a == null) ledger.rows('assets').add(next);
       snapshot();
     });
+    if (a == null && mounted) {
+      final created = ledger
+          .rows('assets')
+          .where((row) => row['ticker'] == result['ticker'])
+          .firstOrNull;
+      if (created != null) await assetDetail(created);
+    }
   }
 
   Future<void> editReserves() async {
@@ -1524,8 +1319,20 @@ class _DashboardState extends State<Dashboard> {
         ? portfolioBroker
         : null;
     const positionClasses = [...classes, 'Outras exposições'];
-    const positionColors = [...palette, Color(0xffee9bc5)];
-    final allPositions = ledger.positions(broker: broker);
+    final positionColors = [
+      for (final color in palette) tone(context, color),
+      tone(context, pink),
+    ];
+    final owned = ledger.positions();
+    final allPositions = broker == null
+        ? owned
+        : ledger.positions(broker: broker);
+    final canSync = !demo && !syncing && owned.any((p) => AssetType.of(p).b3);
+    final canSwap =
+        owned
+            .where((p) => AssetType.of(p).group != 0 && p['price'] > 0)
+            .length >=
+        2;
     final positions = allPositions
         .where((p) => portfolioType == null || AssetType.of(p) == portfolioType)
         .toList();
@@ -1553,7 +1360,7 @@ class _DashboardState extends State<Dashboard> {
         history.lastOrNull;
     return [
       hero(
-        'Minha carteira',
+        'Carteira',
         broker == null
             ? 'Patrimônio consolidado'
             : ledger.brokers[broker] ?? 'Patrimônio',
@@ -1589,142 +1396,7 @@ class _DashboardState extends State<Dashboard> {
           ),
         ],
       ),
-      InterShortcut(
-        status: interOverview(keyMonth),
-        hideValues: hidden,
-        onTap: openInter,
-      ),
-      metrics([
-        ('Patrimônio', money(total), mint),
-        ('Valor investido', money(cost), purple),
-        (
-          'Lucro / prejuízo aberto',
-          '${money(total - cost)} · ${pct(cost == 0 ? null : (total - cost) * 100 / cost)}',
-          total >= cost ? mint : pink,
-        ),
-        ('Proventos · 12M', money(dividends), amber),
-      ]),
-      if (broker == null) ...[
-        heading('Evolução patrimonial'),
-        surface(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (selected != null)
-                Text('${selected.key} · ${money(selected.value)}'),
-              const SizedBox(height: 14),
-              if (history.length < 2)
-                const Text(
-                  'O gráfico aparece após registros em dois dias diferentes.',
-                )
-              else
-                SizedBox(
-                  height: 145,
-                  child: LineChart(
-                    LineChartData(
-                      minY: 0,
-                      lineTouchData: LineTouchData(
-                        touchCallback: (event, response) {
-                          final index =
-                              response?.lineBarSpots?.firstOrNull?.spotIndex;
-                          if (event.isInterestedForInteractions &&
-                              index != null) {
-                            setState(
-                              () => selectedSnapshot = history[index].key,
-                            );
-                          }
-                        },
-                        handleBuiltInTouches: false,
-                      ),
-                      titlesData: const FlTitlesData(show: false),
-                      borderData: FlBorderData(show: false),
-                      gridData: const FlGridData(drawVerticalLine: false),
-                      lineBarsData: [
-                        LineChartBarData(
-                          color: mint,
-                          barWidth: 3,
-                          spots: List.generate(
-                            history.length,
-                            (i) => FlSpot(
-                              i.toDouble(),
-                              history[i].value.toDouble(),
-                            ),
-                          ),
-                          dotData: const FlDotData(show: false),
-                          belowBarData: BarAreaData(
-                            show: true,
-                            color: mint.withValues(alpha: .14),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ],
-      heading(
-        broker == null ? 'Alocação atual e alvo' : 'Alocação na corretora',
-      ),
-      surface(
-        Column(
-          children: [
-            if (total > 0)
-              SizedBox(
-                height: 158,
-                child: PieChart(
-                  PieChartData(
-                    centerSpaceRadius: 40,
-                    sectionsSpace: 3,
-                    pieTouchData: PieTouchData(
-                      touchCallback: (event, response) {
-                        if (event.isInterestedForInteractions) {
-                          setState(
-                            () => pieIndex =
-                                response?.touchedSection?.touchedSectionIndex,
-                          );
-                        }
-                      },
-                    ),
-                    sections: List.generate(
-                      amounts.length,
-                      (i) => PieChartSectionData(
-                        value: amounts[i].toDouble(),
-                        color: positionColors[i],
-                        radius: pieIndex == i ? 30 : 23,
-                        showTitle: false,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            for (var i = 0; i < amounts.length; i++)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Icon(Icons.circle, color: positionColors[i], size: 9),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Text(
-                        positionClasses[i],
-                        style: TextStyle(
-                          fontWeight: pieIndex == i ? FontWeight.bold : null,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${pct(total == 0 ? 0 : amounts[i] * 100 / total)}'
-                      '${broker == null && i < classes.length ? ' / ${pct(ledger.targets[i])}' : ''}',
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-      heading('Posições'),
+      heading('Minhas posições'),
       if (ledger.rows('assets').isNotEmpty)
         DropdownButton<AssetType?>(
           isExpanded: true,
@@ -1859,20 +1531,185 @@ class _DashboardState extends State<Dashboard> {
             );
           },
         ),
-      if (ledger.rows('assets').isNotEmpty) ...[
-        heading('Ficha dos ativos'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            for (final a in ledger.rows('assets'))
-              ActionChip(
-                label: Text(a['ticker']),
-                onPressed: () => assetDetail(a),
-              ),
-          ],
+      FilledButton.icon(
+        onPressed: canSync ? sync : null,
+        icon: const Icon(Icons.sync, size: 18),
+        label: Text(syncing ? 'Atualizando…' : 'Atualizar cotações'),
+      ),
+      if (canSwap)
+        OutlinedButton(
+          onPressed: simulateSwap,
+          child: const Text('Simular troca'),
         ),
-      ],
+      InterShortcut(
+        status: interOverview(keyMonth),
+        hideValues: hidden,
+        onTap: openInter,
+      ),
+      if (ledger
+          .rows('assets')
+          .any((a) => !owned.any((p) => p['ticker'] == a['ticker'])))
+        surface(
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Cadastros sem posição'),
+            children: [
+              for (final asset in ledger.rows('assets'))
+                if (!owned.any((p) => p['ticker'] == asset['ticker']))
+                  ListTile(
+                    title: Text(asset['ticker']),
+                    onTap: () => assetDetail(asset),
+                  ),
+            ],
+          ),
+        ),
+      metrics([
+        ('Valor investido', money(cost), purple),
+        (
+          'Lucro / prejuízo aberto',
+          '${money(total - cost)} · ${pct(cost == 0 ? null : (total - cost) * 100 / cost)}',
+          total >= cost ? mint : pink,
+        ),
+        ('Proventos · 12M', money(dividends), amber),
+      ]),
+      if (allPositions.isNotEmpty)
+        surface(
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Histórico e distribuição'),
+            children: [
+              if (broker == null) ...[
+                heading('Evolução patrimonial'),
+                surface(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (selected != null)
+                        Text('${selected.key} · ${money(selected.value)}'),
+                      const SizedBox(height: 14),
+                      if (history.length < 2)
+                        const Text(
+                          'O gráfico aparece após registros em dois dias diferentes.',
+                        )
+                      else
+                        SizedBox(
+                          height: 145,
+                          child: LineChart(
+                            LineChartData(
+                              minY: 0,
+                              lineTouchData: LineTouchData(
+                                touchCallback: (event, response) {
+                                  final index = response
+                                      ?.lineBarSpots
+                                      ?.firstOrNull
+                                      ?.spotIndex;
+                                  if (event.isInterestedForInteractions &&
+                                      index != null) {
+                                    setState(
+                                      () =>
+                                          selectedSnapshot = history[index].key,
+                                    );
+                                  }
+                                },
+                                handleBuiltInTouches: false,
+                              ),
+                              titlesData: const FlTitlesData(show: false),
+                              borderData: FlBorderData(show: false),
+                              gridData: const FlGridData(
+                                drawVerticalLine: false,
+                              ),
+                              lineBarsData: [
+                                LineChartBarData(
+                                  color: tone(context, purple),
+                                  barWidth: 3,
+                                  spots: List.generate(
+                                    history.length,
+                                    (i) => FlSpot(
+                                      i.toDouble(),
+                                      history[i].value.toDouble(),
+                                    ),
+                                  ),
+                                  dotData: const FlDotData(show: false),
+                                  belowBarData: BarAreaData(
+                                    show: true,
+                                    color: mint.withValues(alpha: .14),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              heading('Distribuição por classe'),
+              surface(
+                Column(
+                  children: [
+                    if (total > 0)
+                      SizedBox(
+                        height: 158,
+                        child: PieChart(
+                          PieChartData(
+                            centerSpaceRadius: 40,
+                            sectionsSpace: 3,
+                            pieTouchData: PieTouchData(
+                              touchCallback: (event, response) {
+                                if (event.isInterestedForInteractions) {
+                                  setState(
+                                    () => pieIndex = response
+                                        ?.touchedSection
+                                        ?.touchedSectionIndex,
+                                  );
+                                }
+                              },
+                            ),
+                            sections: List.generate(
+                              amounts.length,
+                              (i) => PieChartSectionData(
+                                value: amounts[i].toDouble(),
+                                color: positionColors[i],
+                                radius: pieIndex == i ? 30 : 23,
+                                showTitle: false,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    for (var i = 0; i < amounts.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.circle,
+                              color: positionColors[i],
+                              size: 9,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Text(
+                                positionClasses[i],
+                                style: TextStyle(
+                                  fontWeight: pieIndex == i
+                                      ? FontWeight.bold
+                                      : null,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              pct(total == 0 ? 0 : amounts[i] * 100 / total),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
     ];
   }
 
@@ -1902,7 +1739,6 @@ class _DashboardState extends State<Dashboard> {
               ),
               Text(
                 [AssetType.of(a).label, ?a['name'], ?a['segment']].join(' · '),
-                style: const TextStyle(color: muted),
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -2235,56 +2071,27 @@ class _DashboardState extends State<Dashboard> {
   }
 
   List<Widget> settings() => [
-    hero(
-      'Perfil financeiro',
-      '${objectives[profile['objective']]} · ${risks[profile['risk']]}',
-      Icons.person_outline,
-    ),
-    heading('Preferências'),
     surface(
       Column(
         children: [
           ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.system_update_outlined, color: mint),
+            leading: const Icon(Icons.system_update_outlined),
             title: const Text('Atualizações'),
-            subtitle: const Text('Buscar e instalar novas versões'),
             onTap: openUpdates,
-            trailing: const Icon(Icons.chevron_right),
           ),
           ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.folder_copy_outlined, color: mint),
+            leading: const Icon(Icons.folder_copy_outlined),
             title: const Text('Backup e importação'),
             subtitle: const Text('JSON, relatórios CSV e extrato B3'),
             onTap: syncing ? null : openDataTools,
-            trailing: const Icon(Icons.chevron_right),
           ),
           ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.rule, color: mint),
-            title: const Text('Critérios do Radar'),
-            subtitle: const Text('Cinco critérios e nota mínima'),
-            onTap: configureQuality,
-            trailing: const Icon(Icons.chevron_right),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.tune, color: mint),
-            title: const Text('Editar perfil e metas'),
+            leading: const Icon(Icons.tune),
+            title: const Text('Renda e custo de vida'),
             onTap: setup,
-            trailing: const Icon(Icons.chevron_right),
           ),
           ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.savings_outlined, color: mint),
-            title: const Text('Atualizar reservas'),
-            onTap: editReserves,
-            trailing: const Icon(Icons.chevron_right),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.key, color: mint),
+            leading: const Icon(Icons.key),
             title: const Text('Chave BRAPI'),
             subtitle: const Text('Usada apenas nesta sessão'),
             onTap: () async {
@@ -2297,28 +2104,76 @@ class _DashboardState extends State<Dashboard> {
                   optional: true,
                 ),
               ]);
-              if (result != null) setState(() => token = result['token'] ?? '');
+              if (result != null && mounted) {
+                setState(() => token = result['token'] ?? '');
+              }
             },
-            trailing: const Icon(Icons.chevron_right),
           ),
         ],
       ),
     ),
     surface(
       const ListTile(
-        leading: Icon(Icons.lock_outline, color: mint),
-        title: Text('Dados neste aparelho'),
-        subtitle: Text(
-          'A atualização BRAPI envia o ticker e a chave de API informada.',
-        ),
+        leading: Icon(Icons.brightness_6_outlined),
+        title: Text('Tema do celular'),
+        subtitle: Text('Claro ou escuro conforme a configuração do Android'),
       ),
     ),
-    if (demo)
-      OutlinedButton(
-        onPressed: leaveDemo,
-        child: const Text('Sair da demonstração'),
-      ),
+    OutlinedButton.icon(
+      onPressed: resetLocalData,
+      icon: const Icon(Icons.delete_outline),
+      label: const Text('Apagar dados locais'),
+    ),
   ];
+
+  Future<void> resetLocalData() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Apagar todos os dados locais?'),
+        content: const Text(
+          'Renda, reservas, carteira e importações serão apagadas deste aparelho.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Apagar dados'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    if (syncing || writing) {
+      message('Aguarde a operação atual terminar para apagar os dados.');
+      return;
+    }
+    writing = true;
+    try {
+      await widget.store?.reset();
+      if (!mounted) return;
+      setState(() {
+        ledger.data
+          ..clear()
+          ..addAll(Ledger.empty().data);
+        tab = 0;
+        token = '';
+        portfolioBroker = null;
+        portfolioType = null;
+        selectedSnapshot = null;
+        pieIndex = null;
+        hidden = false;
+      });
+      message('Dados locais apagados.');
+    } catch (_) {
+      message('Não foi possível apagar os dados locais.');
+    } finally {
+      writing = false;
+    }
+  }
 }
 
 Widget heading(String text, [Widget? action]) => Padding(
@@ -2340,27 +2195,35 @@ Widget stat(String label, String value) => Column(
   crossAxisAlignment: CrossAxisAlignment.start,
   mainAxisSize: MainAxisSize.min,
   children: [
-    Text(label, style: const TextStyle(color: muted, fontSize: 11)),
+    Text(label, style: const TextStyle(fontSize: 11)),
     Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
   ],
 );
 
 Widget progress(String title, String value, double fraction, Color color) =>
-    Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 4),
-        Text(value, style: const TextStyle(color: muted, fontSize: 12)),
-        const SizedBox(height: 8),
-        LinearProgressIndicator(
-          value: fraction.clamp(0, 1),
-          color: color,
-          minHeight: 6,
-          borderRadius: BorderRadius.circular(9),
-          backgroundColor: outline,
-        ),
-      ],
+    Builder(
+      builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            style: TextStyle(
+              color: rumoColors(context).onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(
+            value: fraction.clamp(0, 1),
+            color: tone(context, color),
+            minHeight: 6,
+            borderRadius: BorderRadius.circular(9),
+            backgroundColor: rumoColors(context).outline,
+          ),
+        ],
+      ),
     );
 
 Widget pill(String text, Color color) => Container(
@@ -2614,203 +2477,4 @@ class _FormDialogState extends State<FormDialog> {
       ),
     ],
   );
-}
-
-class Wizard extends StatefulWidget {
-  const Wizard({super.key, required this.profile, required this.editing});
-  final RowData profile;
-  final bool editing;
-  @override
-  State<Wizard> createState() => _WizardState();
-}
-
-class _WizardState extends State<Wizard> {
-  int step = 0;
-  String? error;
-  final form = GlobalKey<FormState>();
-  static const titles = [
-    'Renda e custo de vida',
-    'Reservas de segurança',
-    'Regra de orçamento',
-    'Perfil do investidor',
-  ];
-  late final p = widget.profile;
-  late final specs = [
-    [
-      Input('income', 'Renda mensal líquida (R\$)', number(p['income'] / 100)),
-      Input(
-        'essential',
-        'Custo de vida essencial (R\$)',
-        number(p['essential'] / 100),
-      ),
-    ],
-    [
-      Input(
-        'emergency',
-        'Reserva de emergência fora da carteira (R\$)',
-        number(p['emergency'] / 100),
-      ),
-      Input(
-        'opportunity',
-        'Reserva de oportunidade (R\$)',
-        number(p['opportunity'] / 100),
-      ),
-      Input(
-        'priority',
-        'Prioridade de emergência (%)',
-        number(p['priority']),
-        max: 100,
-      ),
-      Input(
-        'rate',
-        'Aportes para oportunidade (%)',
-        number(p['rate']),
-        max: 100,
-      ),
-    ],
-    [
-      for (var i = 0; i < 3; i++)
-        Input(
-          'budget$i',
-          '${buckets[i]} (%)',
-          number(p['budget'][i]),
-          max: 100,
-        ),
-    ],
-    [
-      Input('objective', 'Objetivo', '${p['objective']}', options: objectives),
-      Input('risk', 'Tolerância a risco', '${p['risk']}', options: risks),
-      for (var i = 0; i < 4; i++)
-        Input(
-          'target$i',
-          '${classes[i]} (%)',
-          number(p['targets'][i]),
-          max: 100,
-        ),
-    ],
-  ];
-  late final controllers = {
-    for (final s in specs.expand((s) => s))
-      s.key: TextEditingController(text: s.initial),
-  };
-  @override
-  void dispose() {
-    for (final c in controllers.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  RowData get values => {
-    for (final s in specs.expand((s) => s))
-      s.key: s.convert(controllers[s.key]!.text),
-  };
-  void next() {
-    if (!form.currentState!.validate()) return;
-    if (step >= 2) {
-      final prefix = step == 2 ? 'budget' : 'target';
-      final count = step == 2 ? 3 : 4;
-      if (!sum({
-        for (var i = 0; i < count; i++)
-          '$i': parse(controllers['$prefix$i']!.text),
-      }, count)) {
-        setState(() => error = 'Os percentuais precisam somar 100%.');
-        return;
-      }
-    }
-    if (step < 3) {
-      setState(() {
-        step++;
-        error = null;
-      });
-      return;
-    }
-    final v = values;
-    Navigator.pop(context, {
-      for (final k in ['income', 'essential', 'emergency', 'opportunity'])
-        k: cents(v, k),
-      for (final k in ['priority', 'rate', 'objective', 'risk']) k: v[k],
-      'budget': [for (var i = 0; i < 3; i++) v['budget$i']],
-      'targets': [for (var i = 0; i < 4; i++) v['target$i']],
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final target = (parse(controllers['essential']!.text) ?? 0) * 600;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.editing ? 'Editar perfil' : 'Configuração inicial'),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Form(
-              key: form,
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  LinearProgressIndicator(
-                    value: (step + 1) / 4,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'Etapa ${step + 1} de 4',
-                    style: const TextStyle(color: mint),
-                  ),
-                  heading(titles[step]),
-                  if (step == 1)
-                    ValueListenableBuilder(
-                      valueListenable: controllers['emergency']!,
-                      builder: (context, value, _) {
-                        final saved = (parse(value.text) ?? 0) * 100;
-                        final ratio = target > 0 ? saved / target : 1.0;
-                        return surface(
-                          progress(
-                            'Meta de seis meses',
-                            '${reais(target)} · ${pct(ratio * 100)}',
-                            ratio,
-                            mint,
-                          ),
-                        );
-                      },
-                    ),
-                  if (step == 3)
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 14),
-                      child: Text(
-                        'Distribua 100% entre as classes de ativos.',
-                        style: TextStyle(color: muted),
-                      ),
-                    ),
-                  for (final s in specs[step])
-                    KeyedSubtree(
-                      key: ValueKey(s.key),
-                      child: inputField(s, controllers[s.key]!),
-                    ),
-                  if (error != null)
-                    Text(error!, style: const TextStyle(color: pink)),
-                  const SizedBox(height: 10),
-                  FilledButton(
-                    onPressed: next,
-                    child: Text(step == 3 ? 'Salvar perfil' : 'Continuar'),
-                  ),
-                  if (step > 0)
-                    TextButton(
-                      onPressed: () => setState(() {
-                        step--;
-                        error = null;
-                      }),
-                      child: const Text('Voltar'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }

@@ -21,6 +21,7 @@ Ledger _fixture({bool inter = false}) {
   ledger.rows('transactions').addAll([
     {
       'title': 'Moradia',
+      'category': 'fixed',
       'bucket': 0,
       'amount': 156000,
       'date': '2026-12-02',
@@ -28,6 +29,7 @@ Ledger _fixture({bool inter = false}) {
     },
     {
       'title': 'Mercado',
+      'category': 'food',
       'bucket': 0,
       'amount': 66329,
       'date': '2026-12-04',
@@ -35,6 +37,7 @@ Ledger _fixture({bool inter = false}) {
     },
     {
       'title': 'Lazer',
+      'category': 'fun',
       'bucket': 1,
       'amount': 31100,
       'date': '2026-12-10',
@@ -108,13 +111,16 @@ Future<void> _mount(
   Ledger ledger, {
   Size frame = const Size(390, 844),
   double scale = 1,
+  Brightness brightness = Brightness.light,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = frame;
   tester.view.padding = const FakeViewPadding(top: 24, bottom: 18);
   tester.platformDispatcher.textScaleFactorTestValue = scale;
+  tester.platformDispatcher.platformBrightnessTestValue = brightness;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
   await tester.pumpWidget(
     RepaintBoundary(
       key: _frame,
@@ -163,12 +169,13 @@ void main() {
     await _mount(tester, _fixture());
     await _golden(tester, '02_orcamento');
   });
-  testWidgets('visual · radar com valores ocultos', (tester) async {
+  testWidgets('visual · reservas com valores ocultos', (tester) async {
     await _mount(tester, _fixture());
-    await _tap(tester, 'Radar');
+    await _tap(tester, 'Reservas');
     await tester.tap(find.byTooltip('Ocultar valores'));
     await tester.pumpAndSettle();
-    await _golden(tester, '03_radar_privacidade');
+    expect(find.text('••••'), findsWidgets);
+    await _golden(tester, '03_reservas_privacidade');
   });
   testWidgets('visual · carteira compacta com atalho do Inter', (tester) async {
     await _mount(tester, _fixture(inter: true));
@@ -200,6 +207,7 @@ void main() {
         scale: 1.25,
       );
       await _tap(tester, 'Carteira');
+      await tester.scrollUntilVisible(find.text('Banco Inter'), 260);
       await _tap(tester, 'Banco Inter');
       await _golden(tester, '06_inter_primeira_importacao');
     },
@@ -207,6 +215,7 @@ void main() {
   testWidgets('visual · acompanhamento mensal no Inter', (tester) async {
     await _mount(tester, _fixture(inter: true));
     await _tap(tester, 'Carteira');
+    await tester.scrollUntilVisible(find.text('Banco Inter'), 260);
     await _tap(tester, 'Banco Inter');
     await _golden(tester, '07_inter_aportes');
   });
@@ -248,4 +257,59 @@ void main() {
     await _tap(tester, 'Carteira');
     await _golden(tester, '09_carteira_tablet');
   });
+  for (final (tab, file) in [
+    ('Meu mês', '10_meu_mes_escuro'),
+    ('Reservas', '11_reservas_escuro'),
+    ('Carteira', '12_carteira_escuro'),
+  ]) {
+    testWidgets('visual · $tab respeita o tema do sistema', (tester) async {
+      await _mount(tester, _fixture(), brightness: Brightness.dark);
+      if (tab != 'Meu mês') await _tap(tester, tab);
+      expect(
+        Theme.of(tester.element(find.byType(NavigationBar))).brightness,
+        Brightness.dark,
+      );
+      expect(find.byType(NavigationDestination), findsNWidgets(3));
+      await _golden(tester, file);
+    });
+  }
+  testWidgets(
+    'cotações consultam apenas posições abertas e trocas só as listam',
+    (tester) async {
+      final ledger = _fixture();
+      final requests = <String>[];
+      await tester.pumpWidget(
+        Rumo(
+          initial: ledger,
+          initialMonth: _period,
+          quoteLoader: (ticker, _) async {
+            requests.add(ticker);
+            return {'price': 1000};
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, 'Carteira');
+      await tester.scrollUntilVisible(
+        find.text('Atualizar cotações'),
+        280,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _tap(tester, 'Atualizar cotações');
+      expect(requests, unorderedEquals(['BBAS3', 'MXRF11', 'IVVB11']));
+
+      await tester.scrollUntilVisible(
+        find.text('Simular troca'),
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _tap(tester, 'Simular troca');
+      final source = find.byType(DropdownButtonFormField<int>).first;
+      await tester.tap(source);
+      await tester.pumpAndSettle();
+      expect(find.text('TAEE11'), findsNothing);
+      expect(find.text('IVVB11'), findsWidgets);
+      expect(ledger.rows('operations'), hasLength(3));
+    },
+  );
 }

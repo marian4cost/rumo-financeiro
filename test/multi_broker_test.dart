@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:rumo_financeiro/asset_types.dart';
@@ -56,7 +57,7 @@ void main() {
     expect(ledger.brokers[''], 'Sem corretora');
   });
 
-  testWidgets('carteira filtra instituições e Mercado lista os acompanhados', (
+  testWidgets('carteira filtra instituições e mostra posições abertas', (
     tester,
   ) async {
     await initializeDateFormatting('pt_BR');
@@ -78,13 +79,13 @@ void main() {
     await tester.tap(find.text('Minha corretora'));
     await tester.pumpAndSettle();
     expect(find.text('Minha corretora'), findsWidgets);
-    expect(find.text('Alocação na corretora'), findsOneWidget);
-    await tester.tap(find.text('Mercado'));
-    await tester.pump();
-    await tester.tap(find.text('Acompanhados'));
-    await tester.pumpAndSettle();
-    expect(find.text('Seus ativos'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('BBAS3 · Ação BR'), 100);
-    expect(find.text('BBAS3 · Ação BR'), findsOneWidget);
+    expect(find.text('Minhas posições'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('BBAS3'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('BBAS3'), findsOneWidget);
+    expect(find.text('TAEE11'), findsNothing);
   });
 }
